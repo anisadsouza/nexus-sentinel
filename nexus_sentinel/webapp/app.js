@@ -203,30 +203,30 @@ function renderResult(data) {
 
     <div class="result-grid">
       <section class="result-card">
-        <p class="section-kicker">Main concerns</p>
+        <p class="section-kicker">Why it was flagged</p>
         <div class="factor-list">${buildRiskRows(scoreBreakdown)}</div>
       </section>
 
       <section class="result-card">
-        <p class="section-kicker">What to do</p>
+        <p class="section-kicker">What to do next</p>
         <div class="info-list">${buildTips(data, features)}</div>
       </section>
     </div>
 
     <div class="result-grid result-grid-secondary">
       <section class="result-card">
-        <p class="section-kicker">Helpful signs</p>
+        <p class="section-kicker">Good signs</p>
         <div class="factor-list">${buildGoodSignalRows(features)}</div>
       </section>
       <section class="result-card">
-        <p class="section-kicker">At a glance</p>
+        <p class="section-kicker">Quick view</p>
         <div class="fact-grid">${buildQuickViewRows(features, contentAnalysis, redirectAnalysis, mlAnalysis)}</div>
       </section>
     </div>
 
     <div class="details-stack">
       <details class="advanced-details">
-        <summary>What the page looks like</summary>
+        <summary>Page signs</summary>
         <div class="advanced-section-content">
           <div class="content-status-row">
             <span class="risk-pill ${contentAnalysis.status === "fetched" ? "status-safe" : "status-suspicious"}">
@@ -239,7 +239,7 @@ function renderResult(data) {
       </details>
 
       <details class="advanced-details">
-        <summary>Where the link goes</summary>
+        <summary>Destination</summary>
         <div class="advanced-section-content">
           <div class="content-status-row">
             <span class="risk-pill ${redirectAnalysis.status === "fetched" ? "status-safe" : "status-suspicious"}">
@@ -252,21 +252,21 @@ function renderResult(data) {
       </details>
 
       <details class="advanced-details">
-        <summary>AI second opinion</summary>
+        <summary>Extra check</summary>
         <div class="advanced-section-content">
           <div class="ml-summary">${buildCompactMlSummary(mlAnalysis, data.classification, data.risk_score)}</div>
         </div>
       </details>
 
       <details class="advanced-details result-advanced-details">
-        <summary>Advanced details</summary>
+        <summary>Technical details</summary>
         <div class="result-grid result-grid-secondary result-advanced-grid advanced-section-content">
           <section class="result-card">
             <p class="section-kicker">Link details</p>
             <div class="fact-grid">${buildFactRows(features)}</div>
           </section>
           <section class="result-card">
-            <p class="section-kicker">Full AI details</p>
+            <p class="section-kicker">Full AI breakdown</p>
             <div class="ml-summary">${buildMlSummary(mlAnalysis, data.classification, data.risk_score)}</div>
           </section>
         </div>
@@ -331,7 +331,7 @@ function renderBatchWorkspace() {
       <div>
         <p class="section-kicker">Batch Results</p>
         <h2>CSV analysis results</h2>
-        <p class="panel-copy">Showing ${visibleCount} of ${totalCount} result${totalCount === 1 ? "" : "s"}${batchFilterValue === "all" ? "" : ` for ${filterLabel.toLowerCase()}`}. </p>
+        <p class="panel-copy">Showing ${visibleCount} of ${totalCount} result${totalCount === 1 ? "" : "s"}${batchFilterValue === "all" ? "" : ` for ${filterLabel.toLowerCase()}`}. Open any row for the full explanation.</p>
       </div>
       <div class="meta-strip">
         <span class="meta-pill">${summary.total_urls || currentBatchData.results.length} scanned</span>
@@ -371,11 +371,11 @@ function renderBatchWorkspace() {
       <table class="batch-table">
         <thead>
           <tr>
-            <th>URL</th>
+            <th>Link</th>
             <th>Result</th>
-            <th>Score</th>
-            <th>Model View</th>
-            <th>Pattern Matches</th>
+            <th>Risk</th>
+            <th>AI View</th>
+            <th>Matches</th>
           </tr>
         </thead>
         <tbody>
@@ -383,25 +383,30 @@ function renderBatchWorkspace() {
             .map(
               (item) => `
                 <tr class="batch-row-main">
-                  <td class="batch-url-cell" title="${item.url}">${item.url}</td>
+                  <td class="batch-url-cell" title="${item.url}">
+                    <div class="batch-url-block">
+                      <span class="batch-url-primary">${item.url}</span>
+                      <span class="batch-url-secondary">${topRuleReason(item.score_breakdown)}</span>
+                    </div>
+                  </td>
                   <td><span class="risk-pill ${statusClass(item.classification)}">${sentenceCase(item.classification)}</span></td>
-                  <td>${item.risk_score}</td>
+                  <td><span class="batch-score-value">${item.risk_score}/100</span></td>
                   <td>${formatModelRisk(item.ml_analysis)}</td>
-                  <td>${item.similar_group_size}</td>
+                  <td>${item.similar_group_size} similar</td>
                 </tr>
                 <tr class="batch-row-detail">
                   <td colspan="5">
                     <details class="batch-detail-toggle">
-                      <summary>Why this was flagged</summary>
+                      <summary>Open explanation</summary>
                       <div class="batch-detail-grid">
                         <div class="batch-detail-card">
-                          <p class="section-kicker">Top Rule Signals</p>
+                          <p class="section-kicker">Main warning signs</p>
                           <div class="batch-signal-list">
                             ${buildBatchRuleSignals(item.score_breakdown)}
                           </div>
                         </div>
                         <div class="batch-detail-card">
-                          <p class="section-kicker">Model Signals</p>
+                          <p class="section-kicker">AI signals</p>
                           <div class="batch-signal-list">
                             ${buildBatchModelSignals(item.ml_analysis)}
                           </div>
@@ -547,7 +552,7 @@ function buildThreatLensPanel(summary) {
 
       <div class="result-grid result-grid-secondary">
         <section class="result-card">
-          <p class="section-kicker">Campaign Spotlights</p>
+          <p class="section-kicker">Groups to watch</p>
           ${buildThreatLensSpotlights(campaignSpotlights)}
         </section>
         <section class="result-card">
@@ -558,7 +563,7 @@ function buildThreatLensPanel(summary) {
 
       <div class="result-grid result-grid-secondary">
         <section class="result-card">
-          <p class="section-kicker">Threat Trend</p>
+          <p class="section-kicker">Activity over time</p>
           ${buildThreatLensTrendChart(trend)}
         </section>
         <section class="result-card">
@@ -573,7 +578,7 @@ function buildThreatLensPanel(summary) {
           ${buildThreatLensCountList(summary.top_risk_signals, "No repeated warning signs yet.")}
         </section>
         <section class="result-card">
-          <p class="section-kicker">Brand names seen</p>
+          <p class="section-kicker">Names used on pages</p>
           ${buildThreatLensCountList(topBrandTargets, "No brand targets were detected in this window.")}
         </section>
       </div>
@@ -645,7 +650,7 @@ function buildThreatLensShareList(items) {
 function buildThreatLensSpotlights(items) {
   const rows = Array.isArray(items) ? items : [];
   if (!rows.length) {
-    return '<p class="factor-impact">No campaign spotlights yet. Save more scans and ThreatLens will highlight the strongest repeated groups here.</p>';
+    return '<p class="factor-impact">No standout groups yet. Save more scans and ThreatLens will highlight the strongest repeated patterns here.</p>';
   }
 
   return `
@@ -705,7 +710,7 @@ function buildThreatLensGroups(groups) {
 function buildThreatLensThemeGroups(items) {
   const rows = Array.isArray(items) ? items : [];
   if (!rows.length) {
-    return '<p class="factor-impact">No saved theme groups yet.</p>';
+    return '<p class="factor-impact">No scam themes have repeated enough yet.</p>';
   }
 
   return `
@@ -1050,6 +1055,7 @@ function buildCompactMlSummary(mlAnalysis, ruleClassification, ruleRiskScore) {
           <div class="compact-ml-note">
             <p class="factor-title">Biggest AI signal: ${leadingSignal.label}</p>
             <p class="factor-impact">${leadingSignal.description}</p>
+            ${buildSignalBar(leadingSignal, { compact: true })}
           </div>
         `
         : `<p class="factor-impact">${mlAnalysis.notes || "No standout model signals were returned."}</p>`
@@ -1074,7 +1080,7 @@ function buildModelReportPanel(report) {
           <p class="section-kicker">AI Quality</p>
           <h3 class="model-report-title">Current AI snapshot</h3>
           <p class="model-report-copy">
-            A quick health check for the AI layer behind the scanner, with deeper benchmark details tucked below.
+            A simple health check for the AI layer behind the scanner, with deeper benchmark details tucked below.
           </p>
         </div>
         <span class="meta-pill model-report-pill">${trainingSamples} rows</span>
@@ -1087,7 +1093,7 @@ function buildModelReportPanel(report) {
         </div>
         <div class="fact-item">
           <p class="fact-label">Reasoning</p>
-          <p class="fact-value">${report.status === "available" ? "SHAP" : "Fallback proxy"}</p>
+          <p class="fact-value">${report.status === "available" ? "SHAP" : "Fallback explanation"}</p>
         </div>
         <div class="fact-item">
           <p class="fact-label">Dataset</p>
@@ -1098,7 +1104,7 @@ function buildModelReportPanel(report) {
           <p class="fact-value">${splitLabel}</p>
         </div>
         <div class="fact-item">
-          <p class="fact-label">Decision thresholds</p>
+          <p class="fact-label">Risk cutoffs</p>
           <p class="fact-value">${formatThresholds(report.decision_thresholds)}</p>
         </div>
       </div>
@@ -1165,7 +1171,7 @@ function buildModelProgressNarrative(report, evaluation) {
   );
   const trainedAt = formatTimestamp(report.trained_at);
 
-  return `The current model uses ${datasetCount} tracked dataset${datasetCount === 1 ? "" : "s"}, was last trained on ${trainedAt}, and keeps ${historyCount} benchmark snapshot${historyCount === 1 ? "" : "s"} for comparison. The current evaluation split is ${split}.`;
+  return `The current AI model uses ${datasetCount} tracked dataset${datasetCount === 1 ? "" : "s"}, was last trained on ${trainedAt}, and keeps ${historyCount} benchmark snapshot${historyCount === 1 ? "" : "s"} for comparison. The current evaluation split is ${split}.`;
 }
 
 function humanizeMethod(method) {
@@ -1332,7 +1338,7 @@ function buildTips(data, features) {
     .map(
       (tip) => `
         <div class="info-row">
-          <span class="factor-icon factor-good">i</span>
+          <span class="factor-icon factor-warn">i</span>
           <span class="factor-text">${tip}</span>
         </div>
       `
@@ -1415,7 +1421,7 @@ function buildBatchModelSignals(mlAnalysis) {
       (signal) => `
         <div class="batch-signal-item">
           <span class="risk-pill ${signal.direction === "raises risk" ? "status-suspicious" : "status-safe"}">
-            ${signal.direction === "raises risk" ? "Risk" : "Low"}
+            ${signal.direction === "raises risk" ? "Raised" : "Lowered"}
           </span>
           <div>
             <p class="factor-title">${signal.label}</p>
@@ -1457,7 +1463,10 @@ function buildSignalSection(title, signals, emptyCopy) {
                       <span class="tooltip-bubble">${signal.description}</span>
                     </span>
                   </div>
-                  <p class="factor-impact">${sentenceCase(signal.direction)}</p>
+                  <div class="signal-label-row">
+                    <p class="factor-impact">${signal.direction === "raises risk" ? "Raised concern" : "Reduced concern"}</p>
+                    <p class="signal-strength">${Math.round(Number(signal.strength_pct || 0))}% strength</p>
+                  </div>
                   ${buildSignalBar(signal)}
                 </div>
               </div>
@@ -1563,10 +1572,10 @@ function buildAgreementPanel(mlAnalysis, ruleClassification, ruleRiskScore) {
   const modelClassification = mlAnalysis.predicted_classification || "unknown";
   const agrees = modelClassification === ruleClassification;
   const toneClass = agrees ? "agreement-positive" : "agreement-warning";
-  const title = agrees ? "Rule and model agree" : "Rule and model differ";
+  const title = agrees ? "Both checks agree" : "The two checks differ";
   const copy = agrees
     ? `Both checks point to ${sentenceCase(ruleClassification)} for this link.`
-    : `Rules say ${sentenceCase(ruleClassification)}, while the model leans ${sentenceCase(modelClassification)}.`;
+    : `The main check says ${sentenceCase(ruleClassification)}, while the AI leans ${sentenceCase(modelClassification)}.`;
 
   return `
     <div class="agreement-card ${toneClass}">
@@ -1576,18 +1585,19 @@ function buildAgreementPanel(mlAnalysis, ruleClassification, ruleRiskScore) {
         <p class="factor-impact">${copy}</p>
       </div>
       <div class="agreement-metrics">
-        <span class="meta-pill">Rule score ${ruleRiskScore}/100</span>
-        <span class="meta-pill">Model risk ${mlAnalysis.prediction_probability}%</span>
+        <span class="meta-pill">Main score ${ruleRiskScore}/100</span>
+        <span class="meta-pill">AI risk ${mlAnalysis.prediction_probability}%</span>
       </div>
     </div>
   `;
 }
 
-function buildSignalBar(signal) {
+function buildSignalBar(signal, options = {}) {
   const width = Math.max(6, Math.min(Number(signal.strength_pct || 0), 100));
   const toneClass = signal.direction === "raises risk" ? "signal-meter-risk" : "signal-meter-safe";
+  const compactClass = options.compact ? " signal-meter-compact" : "";
   return `
-    <div class="signal-meter signal-meter-split ${signal.direction === "raises risk" ? "signal-meter-right" : "signal-meter-left"}">
+    <div class="signal-meter signal-meter-split${compactClass} ${signal.direction === "raises risk" ? "signal-meter-right" : "signal-meter-left"}">
       <div class="signal-meter-center"></div>
       <div class="signal-meter-fill ${toneClass}" style="width: ${width}%"></div>
     </div>
@@ -1783,9 +1793,9 @@ function buildBatchInsights(results) {
   const topReason = topRepeatedRuleReason(results);
 
   const insights = [
-    ["Highest score", `${highestRisk.risk_score}/100`, highestRisk.url],
-    ["Average model risk", `${averageModelRisk.toFixed(1)}%`, "Across the visible rows"],
-    ["Most repeated signal", topReason, "Across the visible rows"],
+    ["Highest risk", `${highestRisk.risk_score}/100`, highestRisk.url],
+    ["Average AI risk", `${averageModelRisk.toFixed(1)}%`, "Across the visible rows"],
+    ["Most repeated clue", topReason, "Across the visible rows"],
   ];
 
   return insights
