@@ -203,7 +203,7 @@ function renderResult(data) {
 
     <div class="result-grid">
       <section class="result-card">
-        <p class="section-kicker">Main warning signs</p>
+        <p class="section-kicker">Main concerns</p>
         <div class="factor-list">${buildRiskRows(scoreBreakdown)}</div>
       </section>
 
@@ -215,18 +215,18 @@ function renderResult(data) {
 
     <div class="result-grid result-grid-secondary">
       <section class="result-card">
-        <p class="section-kicker">Reassuring signs</p>
+        <p class="section-kicker">Helpful signs</p>
         <div class="factor-list">${buildGoodSignalRows(features)}</div>
       </section>
       <section class="result-card">
-        <p class="section-kicker">Quick view</p>
+        <p class="section-kicker">At a glance</p>
         <div class="fact-grid">${buildQuickViewRows(features, contentAnalysis, redirectAnalysis, mlAnalysis)}</div>
       </section>
     </div>
 
     <div class="details-stack">
       <details class="advanced-details">
-        <summary>Page snapshot</summary>
+        <summary>What the page looks like</summary>
         <div class="advanced-section-content">
           <div class="content-status-row">
             <span class="risk-pill ${contentAnalysis.status === "fetched" ? "status-safe" : "status-suspicious"}">
@@ -239,7 +239,7 @@ function renderResult(data) {
       </details>
 
       <details class="advanced-details">
-        <summary>Where the link leads</summary>
+        <summary>Where the link goes</summary>
         <div class="advanced-section-content">
           <div class="content-status-row">
             <span class="risk-pill ${redirectAnalysis.status === "fetched" ? "status-safe" : "status-suspicious"}">
@@ -252,21 +252,21 @@ function renderResult(data) {
       </details>
 
       <details class="advanced-details">
-        <summary>Model opinion</summary>
+        <summary>AI second opinion</summary>
         <div class="advanced-section-content">
           <div class="ml-summary">${buildCompactMlSummary(mlAnalysis, data.classification, data.risk_score)}</div>
         </div>
       </details>
 
       <details class="advanced-details result-advanced-details">
-        <summary>Technical details</summary>
+        <summary>Advanced details</summary>
         <div class="result-grid result-grid-secondary result-advanced-grid advanced-section-content">
           <section class="result-card">
             <p class="section-kicker">Link details</p>
             <div class="fact-grid">${buildFactRows(features)}</div>
           </section>
           <section class="result-card">
-            <p class="section-kicker">Full model details</p>
+            <p class="section-kicker">Full AI details</p>
             <div class="ml-summary">${buildMlSummary(mlAnalysis, data.classification, data.risk_score)}</div>
           </section>
         </div>
@@ -449,8 +449,8 @@ async function loadModelReport() {
   } catch (error) {
     modelReportPanel.innerHTML = `
       <div class="model-report-card">
-        <p class="section-kicker">Model Report</p>
-        <h3 class="model-report-title">Model summary unavailable</h3>
+        <p class="section-kicker">AI Quality</p>
+        <h3 class="model-report-title">AI summary unavailable</h3>
         <p class="factor-impact">${error.message}</p>
       </div>
     `;
@@ -504,7 +504,7 @@ function buildThreatLensPanel(summary) {
       <div class="result-card threatlens-summary-card">
         <div class="threatlens-summary-head">
           <div>
-            <p class="section-kicker">ThreatLens Summary</p>
+            <p class="section-kicker">ThreatLens</p>
             <p class="threatlens-summary-copy">${summary.generated_summary || "ThreatLens will summarize saved results here."}</p>
           </div>
           <div class="threatlens-actions">
@@ -533,14 +533,14 @@ function buildThreatLensPanel(summary) {
 
       <div class="result-grid result-grid-secondary">
         <section class="result-card">
-          <p class="section-kicker">Weekly Briefing</p>
+          <p class="section-kicker">Threat summary</p>
           <p class="threatlens-briefing">${summary.weekly_briefing || "ThreatLens will generate a weekly-style summary here once saved results build up."}</p>
           <div class="dataset-name-list">
             ${buildThreatLensPills(summary.top_categories)}
           </div>
         </section>
         <section class="result-card">
-          <p class="section-kicker">Current Share</p>
+          <p class="section-kicker">Result mix</p>
           ${buildThreatLensShareList(classificationShares)}
         </section>
       </div>
@@ -551,7 +551,7 @@ function buildThreatLensPanel(summary) {
           ${buildThreatLensSpotlights(campaignSpotlights)}
         </section>
         <section class="result-card">
-          <p class="section-kicker">Top Threat Groups</p>
+          <p class="section-kicker">Top repeated groups</p>
           ${buildThreatLensGroups(topGroups)}
         </section>
       </div>
@@ -562,29 +562,29 @@ function buildThreatLensPanel(summary) {
           ${buildThreatLensTrendChart(trend)}
         </section>
         <section class="result-card">
-          <p class="section-kicker">Theme Groups</p>
+          <p class="section-kicker">Common scam themes</p>
           ${buildThreatLensThemeGroups(themeGroups)}
         </section>
       </div>
 
       <div class="result-grid result-grid-secondary">
         <section class="result-card">
-          <p class="section-kicker">Repeated Warning Signs</p>
+          <p class="section-kicker">Repeated patterns</p>
           ${buildThreatLensCountList(summary.top_risk_signals, "No repeated warning signs yet.")}
         </section>
         <section class="result-card">
-          <p class="section-kicker">Top Target Brands</p>
+          <p class="section-kicker">Brand names seen</p>
           ${buildThreatLensCountList(topBrandTargets, "No brand targets were detected in this window.")}
         </section>
       </div>
 
       <div class="result-grid result-grid-secondary">
         <section class="result-card">
-          <p class="section-kicker">Common Risk Insights</p>
+          <p class="section-kicker">Common warning clues</p>
           ${buildThreatLensInsightList(summary.top_risk_insights, "No shared risk insights yet.")}
         </section>
         <section class="result-card">
-          <p class="section-kicker">How to read this</p>
+          <p class="section-kicker">What this tells you</p>
           <p class="factor-impact">ThreatLens keeps this section focused on the patterns that repeat most often in the selected window. It is meant to show what is recurring, not everything that was ever seen.</p>
         </section>
       </div>
@@ -935,7 +935,7 @@ function buildRiskRows(scoreBreakdown) {
 function buildMlSummary(mlAnalysis, ruleClassification, ruleRiskScore) {
   if (mlAnalysis.status !== "available") {
     return `
-      <p class="factor-impact">${mlAnalysis.notes || "The model explanation is unavailable right now."}</p>
+      <p class="factor-impact">${mlAnalysis.notes || "The AI explanation is unavailable right now."}</p>
     `;
   }
 
@@ -948,36 +948,36 @@ function buildMlSummary(mlAnalysis, ruleClassification, ruleRiskScore) {
       <span class="risk-pill ${statusClass(mlAnalysis.predicted_classification)}">
         ${sentenceCase(mlAnalysis.predicted_classification)}
       </span>
-      <p class="ml-probability">${mlAnalysis.prediction_probability}% model risk</p>
+      <p class="ml-probability">${mlAnalysis.prediction_probability}% AI risk</p>
       <span class="meta-pill">${sentenceCase(mlAnalysis.confidence_label || "unknown confidence")}</span>
     </div>
     <div class="ml-comparison-grid">
       <div class="fact-item">
-        <p class="fact-label">Model name</p>
+        <p class="fact-label">AI check</p>
         <p class="fact-value">${mlAnalysis.model_name || "Unknown"}</p>
       </div>
       <div class="fact-item">
-        <p class="fact-label">Explanation style</p>
+        <p class="fact-label">Reasoning style</p>
         <p class="fact-value">${humanizeMethod(mlAnalysis.explanation_method)}</p>
       </div>
       <div class="fact-item">
-        <p class="fact-label">Training source</p>
+        <p class="fact-label">Data used</p>
         <p class="fact-value">${mlAnalysis.training_source || "Unknown"}</p>
       </div>
       <div class="fact-item">
-        <p class="fact-label">Training samples</p>
+        <p class="fact-label">Training rows</p>
         <p class="fact-value">${mlAnalysis.training_samples || "Unknown"}</p>
       </div>
       <div class="fact-item">
-        <p class="fact-label">Model version</p>
+        <p class="fact-label">AI version</p>
         <p class="fact-value">${mlAnalysis.model_version || "Unknown"}</p>
       </div>
       <div class="fact-item">
-        <p class="fact-label">Calibration</p>
+        <p class="fact-label">Confidence tuning</p>
         <p class="fact-value">${sentenceCase(mlAnalysis.calibration_method || "unknown")}</p>
       </div>
       <div class="fact-item">
-        <p class="fact-label">Risk thresholds</p>
+        <p class="fact-label">Risk cutoffs</p>
         <p class="fact-value">${formatThresholds(mlAnalysis.decision_thresholds)}</p>
       </div>
     </div>
@@ -986,16 +986,16 @@ function buildMlSummary(mlAnalysis, ruleClassification, ruleRiskScore) {
     <div class="ml-meta-row">
       <span class="meta-pill">Method: ${humanizeMethod(mlAnalysis.explanation_method)}</span>
       <span class="meta-pill ${mlAnalysis.shap_status === "available" ? "ml-pill-ready" : "ml-pill-pending"}">
-        SHAP: ${sentenceCase(mlAnalysis.shap_status || "unavailable")}
+        Explanation: ${sentenceCase(mlAnalysis.shap_status || "unavailable")}
       </span>
     </div>
     <p class="factor-impact">${mlAnalysis.notes || ""}</p>
     <div class="ml-signal-sections">
-      ${buildSignalSection("Risk-raising signals", raisesRisk, "These pushed the model toward a higher-risk verdict.")}
-      ${buildSignalSection("Reassuring signals", lowersRisk, "These gave the model reasons to be less concerned.")}
+      ${buildSignalSection("Why the AI was concerned", raisesRisk, "These pushed the AI toward a higher-risk verdict.")}
+      ${buildSignalSection("Why the AI was less concerned", lowersRisk, "These gave the AI reasons to be less concerned.")}
     </div>
     <details class="advanced-details">
-      <summary>Model feature vector</summary>
+      <summary>Technical AI details</summary>
       <div class="advanced-detail-grid">
         ${buildFeatureVectorRows(mlAnalysis.feature_vector)}
       </div>
@@ -1006,7 +1006,7 @@ function buildMlSummary(mlAnalysis, ruleClassification, ruleRiskScore) {
 function buildCompactMlSummary(mlAnalysis, ruleClassification, ruleRiskScore) {
   if (mlAnalysis.status !== "available") {
     return `
-      <p class="factor-impact">${mlAnalysis.notes || "The model explanation is unavailable right now."}</p>
+      <p class="factor-impact">${mlAnalysis.notes || "The AI check is unavailable right now."}</p>
     `;
   }
 
@@ -1018,24 +1018,37 @@ function buildCompactMlSummary(mlAnalysis, ruleClassification, ruleRiskScore) {
       : null;
 
   return `
+    <div class="ml-hero-row">
+      <div>
+        <p class="section-kicker">AI view</p>
+        <p class="ml-hero-title">${humanVerdictTitle(mlAnalysis.predicted_classification || "suspicious")}</p>
+      </div>
+      <div class="ml-hero-score">
+        <p class="ml-hero-value">${mlAnalysis.prediction_probability}%</p>
+        <p class="ml-hero-label">AI risk</p>
+      </div>
+    </div>
+    <div class="signal-meter ml-hero-meter">
+      <div class="signal-meter-fill signal-meter-neutral" style="width: ${Math.max(8, Math.min(Number(mlAnalysis.prediction_probability || 0), 100))}%"></div>
+    </div>
     <div class="ml-probability-row">
       <span class="risk-pill ${statusClass(mlAnalysis.predicted_classification)}">
         ${sentenceCase(mlAnalysis.predicted_classification)}
       </span>
-      <p class="ml-probability">${mlAnalysis.prediction_probability}% model risk</p>
-      <span class="meta-pill">${agrees ? "Agrees with rule score" : "Differs from rule score"}</span>
+      <p class="ml-probability">${agrees ? "Matches the main result" : "Does not fully match the main result"}</p>
+      <span class="meta-pill">${sentenceCase(mlAnalysis.confidence_label || "unknown confidence")}</span>
     </div>
     <div class="fact-grid compact-fact-grid">
-      ${buildFactItem(["Model", mlAnalysis.model_name || "Unknown"])}
-      ${buildFactItem(["Method", humanizeMethod(mlAnalysis.explanation_method)])}
+      ${buildFactItem(["AI check", mlAnalysis.model_name || "Unknown"])}
+      ${buildFactItem(["Reasoning style", humanizeMethod(mlAnalysis.explanation_method)])}
       ${buildFactItem(["Confidence", sentenceCase(mlAnalysis.confidence_label || "unknown")])}
-      ${buildFactItem(["Rule score", `${ruleRiskScore}/100`])}
+      ${buildFactItem(["Main score", `${ruleRiskScore}/100`])}
     </div>
     ${
       leadingSignal
         ? `
           <div class="compact-ml-note">
-            <p class="factor-title">${leadingSignal.label}</p>
+            <p class="factor-title">Biggest AI signal: ${leadingSignal.label}</p>
             <p class="factor-impact">${leadingSignal.description}</p>
           </div>
         `
@@ -1058,10 +1071,10 @@ function buildModelReportPanel(report) {
     <div class="model-report-card">
       <div class="model-report-header">
         <div>
-          <p class="section-kicker">Model Report</p>
-          <h3 class="model-report-title">Current ML snapshot</h3>
+          <p class="section-kicker">AI Quality</p>
+          <h3 class="model-report-title">Current AI snapshot</h3>
           <p class="model-report-copy">
-            A quick view of the model behind the scanner, with the deeper benchmark details tucked just below.
+            A quick health check for the AI layer behind the scanner, with deeper benchmark details tucked below.
           </p>
         </div>
         <span class="meta-pill model-report-pill">${trainingSamples} rows</span>
@@ -1069,11 +1082,11 @@ function buildModelReportPanel(report) {
 
       <div class="ml-comparison-grid">
         <div class="fact-item">
-          <p class="fact-label">Model</p>
+          <p class="fact-label">AI check</p>
           <p class="fact-value">${report.model_name || "Unknown"}</p>
         </div>
         <div class="fact-item">
-          <p class="fact-label">Explainability</p>
+          <p class="fact-label">Reasoning</p>
           <p class="fact-value">${report.status === "available" ? "SHAP" : "Fallback proxy"}</p>
         </div>
         <div class="fact-item">
@@ -1102,17 +1115,17 @@ function buildModelReportPanel(report) {
       ${buildEvaluationGrid(evaluation)}
 
       <details class="advanced-details model-report-details">
-        <summary>Full model report</summary>
+        <summary>Full AI report</summary>
         ${buildConfusionMatrix(evaluation)}
         <div class="model-report-grid">
           <section class="model-report-section">
-            <p class="section-kicker">Most influential features</p>
+            <p class="section-kicker">Strongest AI signals</p>
             <div class="factor-list">${buildGlobalFeatureRows(report.global_top_features)}</div>
           </section>
           <section class="model-report-section">
-            <p class="section-kicker">Training metadata</p>
+            <p class="section-kicker">Training details</p>
             <div class="fact-grid">
-              ${buildFactItem(["Model version", report.model_version || "Unknown"])}
+              ${buildFactItem(["AI version", report.model_version || "Unknown"])}
               ${buildFactItem(["Trained at", formatTimestamp(report.trained_at)])}
               ${buildFactItem(["Calibration", sentenceCase(report.calibration_method || "unknown")])}
               ${buildFactItem(["Datasets used", report.dataset_count ?? 1])}
@@ -1124,7 +1137,7 @@ function buildModelReportPanel(report) {
             </div>
             ${buildBenchmarkHistory(report.history)}
             <div class="model-report-actions">
-              <a class="report-link" href="/api/model-report/download">Download model report</a>
+              <a class="report-link" href="/api/model-report/download">Download AI report</a>
             </div>
           </section>
         </div>
@@ -1231,9 +1244,9 @@ function buildFactRows(features) {
 function buildQuickViewRows(features, contentAnalysis, redirectAnalysis, mlAnalysis) {
   const facts = [
     ["Website name", features.hostname || "Unknown"],
-    ["Page snapshot", sentenceCase(contentAnalysis.status || "unknown")],
-    ["Destination check", sentenceCase(redirectAnalysis.status || "unknown")],
-    ["Model view", formatModelRisk(mlAnalysis)],
+    ["Page check", sentenceCase(contentAnalysis.status || "unknown")],
+    ["Destination", sentenceCase(redirectAnalysis.status || "unknown")],
+    ["AI risk", formatModelRisk(mlAnalysis)],
   ];
 
   return facts.map(buildFactItem).join("");

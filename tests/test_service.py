@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -117,10 +118,13 @@ class AnalysisServiceTests(unittest.TestCase):
 
     def test_threatlens_summary_can_filter_by_recent_days(self) -> None:
         service = AnalysisService()
+        now = datetime.now(timezone.utc)
+        older = (now - timedelta(days=40)).isoformat()
+        recent = (now - timedelta(days=2)).isoformat()
 
         with patch("nexus_sentinel.service._timestamp_now", side_effect=[
-            "2026-06-01T00:00:00+00:00",
-            "2026-06-29T00:00:00+00:00",
+            older,
+            recent,
         ]):
             service.analyze("http://192.168.1.5/login")
             service.analyze("https://example.com")
