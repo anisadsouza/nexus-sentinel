@@ -823,14 +823,14 @@ button:disabled {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .batch-insights-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 18px;
 }
 
 .batch-summary-card {
@@ -842,11 +842,12 @@ button:disabled {
 
 .threatlens-shell {
   display: grid;
-  gap: 16px;
+  gap: 18px;
 }
 
 .threatlens-summary-card {
   border-top: 3px solid var(--accent);
+  box-shadow: var(--shadow-strong);
 }
 
 .threatlens-summary-head {
@@ -884,12 +885,14 @@ button:disabled {
 
 .threatlens-helper {
   margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }
 
 .threatlens-metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 14px;
 }
 
 .threatlens-metric-card {
@@ -920,6 +923,15 @@ button:disabled {
 .threatlens-spotlight-card {
   display: grid;
   gap: 8px;
+  border-top: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.threatlens-group-row,
+.threatlens-theme-row,
+.threatlens-share-row,
+.threatlens-trend-row {
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-soft);
 }
 
 .threatlens-trend-list {
@@ -964,6 +976,7 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-raised);
+  box-shadow: var(--shadow-soft);
 }
 
 .model-health-grid {
@@ -1037,10 +1050,45 @@ button:disabled {
   font-size: 14px;
 }
 
+.batch-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-raised);
+  z-index: 1;
+}
+
 .batch-url-cell,
 .example-url {
   font-family: "SFMono-Regular", Consolas, monospace;
   color: var(--accent-strong);
+}
+
+.batch-url-block {
+  display: grid;
+  gap: 5px;
+}
+
+.batch-url-primary {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.batch-url-secondary {
+  display: block;
+  font-family: Inter, "SF Pro Text", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: normal;
+}
+
+.batch-score-value {
+  font-weight: 700;
+}
+
+.batch-row-main:hover td {
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
 }
 
 .ml-summary {
@@ -1081,6 +1129,21 @@ button:disabled {
 
 .ml-hero-meter {
   margin-top: -2px;
+}
+
+.signal-label-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+}
+
+.signal-strength {
+  margin-bottom: 0;
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 600;
 }
 
 .agreement-card {
@@ -1166,6 +1229,7 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
+  box-shadow: var(--shadow-soft);
 }
 
 .batch-detail-toggle {
@@ -1199,12 +1263,16 @@ button:disabled {
 
 .signal-meter {
   width: 100%;
-  height: 6px;
+  height: 8px;
   margin-top: 8px;
   border-radius: 999px;
   background: var(--border);
   overflow: hidden;
   position: relative;
+}
+
+.signal-meter-compact {
+  height: 7px;
 }
 
 .signal-meter-split .signal-meter-center {
@@ -1296,6 +1364,7 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-raised);
+  box-shadow: var(--shadow-soft);
 }
 
 .advanced-details summary {
@@ -1318,6 +1387,7 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
+  box-shadow: var(--shadow-soft);
 }
 
 .result-actions {
