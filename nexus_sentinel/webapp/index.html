@@ -113,11 +113,18 @@
         </form>
 
         <section id="result" class="result-panel" aria-live="polite">
-          <p class="muted">No scan yet.</p>
+          <article class="empty-state-card">
+            <p class="section-kicker">Ready</p>
+            <h3 class="empty-state-title">No link checked yet</h3>
+            <p class="empty-state-copy">Paste a URL above to get a risk score, a plain-language verdict, and deeper checks only if you want them.</p>
+          </article>
         </section>
 
         <section id="model-report-panel" class="model-report-panel" aria-live="polite">
-          <p class="muted">Loading model summary...</p>
+          <article class="empty-state-card compact-empty-state">
+            <p class="section-kicker">AI Quality</p>
+            <p class="empty-state-copy">Loading AI summary...</p>
+          </article>
         </section>
       </section>
 
@@ -149,7 +156,11 @@
         </section>
 
         <section id="batch-results" class="batch-results-panel" aria-live="polite">
-          <p class="muted">No batch upload yet.</p>
+          <article class="empty-state-card">
+            <p class="section-kicker">Batch</p>
+            <h3 class="empty-state-title">No CSV uploaded yet</h3>
+            <p class="empty-state-copy">Upload a file when you want to review many links at once. Results will appear here with filters, sorting, and export.</p>
+          </article>
         </section>
       </section>
 
@@ -165,7 +176,10 @@
         </div>
 
         <section id="threatlens-results" class="threatlens-panel" aria-live="polite">
-          <p class="muted">Loading ThreatLens...</p>
+          <article class="empty-state-card compact-empty-state">
+            <p class="section-kicker">ThreatLens</p>
+            <p class="empty-state-copy">Loading saved threat patterns...</p>
+          </article>
         </section>
       </section>
 

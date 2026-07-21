@@ -258,6 +258,31 @@ h2 {
   padding: 28px;
 }
 
+.empty-state-card {
+  padding: 20px 22px;
+  border: 1px dashed color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface-raised) 72%, transparent);
+  box-shadow: var(--shadow-soft);
+}
+
+.compact-empty-state {
+  padding: 16px 18px;
+}
+
+.empty-state-title {
+  margin-bottom: 6px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.empty-state-copy {
+  margin-bottom: 0;
+  max-width: 720px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
 .panel-head {
   margin-bottom: 18px;
 }
@@ -460,6 +485,17 @@ button:disabled {
   color: inherit;
   opacity: 0.75;
   overflow-wrap: anywhere;
+}
+
+.result-highlight-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.result-highlight-pill {
+  background: color-mix(in srgb, var(--surface-raised) 78%, transparent);
 }
 
 .result-priority-card.verdict-medium,
@@ -838,6 +874,7 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-raised);
+  box-shadow: var(--shadow-soft);
 }
 
 .threatlens-shell {
@@ -897,6 +934,7 @@ button:disabled {
 
 .threatlens-metric-card {
   min-height: 100%;
+  border-top: 3px solid color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 .threatlens-metric-card .batch-summary-value {
@@ -1372,6 +1410,23 @@ button:disabled {
   color: var(--accent-strong);
   font-size: 14px;
   font-weight: 600;
+  list-style: none;
+}
+
+.advanced-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.advanced-details summary::after {
+  content: "+";
+  float: right;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--label);
+}
+
+.advanced-details[open] summary::after {
+  content: "−";
 }
 
 .result-advanced-grid {

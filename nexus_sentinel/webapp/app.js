@@ -198,6 +198,12 @@ function renderResult(data) {
         <p class="result-priority-title">${humanVerdictTitle(data.classification)}</p>
         <p class="result-priority-subtitle">${plainSummary}</p>
         <p class="result-priority-meta">${data.url} · ${formatTimestamp(data.analyzed_at)}</p>
+        <div class="result-highlight-row">
+          <span class="meta-pill result-highlight-pill">${primaryReason}</span>
+          <span class="meta-pill result-highlight-pill">${contentAnalysis.status === "fetched" ? "Page checked" : "Page not checked"}</span>
+          <span class="meta-pill result-highlight-pill">${redirectAnalysis.status === "fetched" ? "Destination checked" : "Destination not checked"}</span>
+          <span class="meta-pill result-highlight-pill">${mlAnalysis.status === "available" ? "AI ready" : "AI unavailable"}</span>
+        </div>
       </div>
     </div>
 
@@ -440,7 +446,12 @@ async function loadModelReport() {
     return;
   }
 
-  modelReportPanel.innerHTML = '<p class="muted">Loading model summary...</p>';
+  modelReportPanel.innerHTML = buildEmptyStateCard(
+    "AI Quality",
+    "",
+    "Loading AI summary...",
+    true
+  );
 
   try {
     const response = await fetch("/api/model-report");
@@ -467,7 +478,12 @@ async function loadThreatLens() {
     return;
   }
 
-  threatLensPanel.innerHTML = '<p class="muted">Loading ThreatLens...</p>';
+  threatLensPanel.innerHTML = buildEmptyStateCard(
+    "ThreatLens",
+    "",
+    "Loading saved threat patterns...",
+    true
+  );
 
   try {
     const response = await fetch(`/api/threatlens?range=${encodeURIComponent(currentThreatLensRange)}`);
@@ -616,6 +632,16 @@ function buildThreatLensMetric(label, value, copy) {
       <p class="fact-label">${label}</p>
       <p class="batch-summary-value">${value}</p>
       <p class="factor-impact">${copy}</p>
+    </article>
+  `;
+}
+
+function buildEmptyStateCard(kicker, title, copy, compact = false) {
+  return `
+    <article class="empty-state-card${compact ? " compact-empty-state" : ""}">
+      <p class="section-kicker">${kicker}</p>
+      ${title ? `<h3 class="empty-state-title">${title}</h3>` : ""}
+      <p class="empty-state-copy">${copy}</p>
     </article>
   `;
 }
