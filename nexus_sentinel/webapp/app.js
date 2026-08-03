@@ -50,7 +50,11 @@ form.addEventListener("submit", async (event) => {
   urlInput.value = preparedUrl.url;
   formMessage.textContent = "Analysis in progress.";
   formMessage.className = "form-message muted";
-  result.innerHTML = '<p class="muted">Analyzing...</p>';
+  result.innerHTML = buildEmptyStateCard(
+    "Scanning",
+    "Checking this link now",
+    "Running the main score, page check, destination check, and AI layer."
+  );
   setAnalyzeButtonState(true);
 
   try {
@@ -114,7 +118,11 @@ batchAnalyzeButton.addEventListener("click", async () => {
   setBatchButtonState(true);
   batchMessage.textContent = "Batch analysis in progress.";
   batchMessage.className = "form-message muted";
-  batchResults.innerHTML = '<p class="muted">Analyzing CSV...</p>';
+  batchResults.innerHTML = buildEmptyStateCard(
+    "Batch",
+    "Reviewing uploaded links",
+    "Checking each row and preparing the table view."
+  );
 
   try {
     const csvText = await file.text();

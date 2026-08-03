@@ -153,7 +153,28 @@ p {
 }
 
 .hero {
-  padding: 34px 32px 28px;
+  padding: 36px 34px 30px;
+  border-top: 3px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  box-shadow: var(--shadow-strong);
+}
+
+.hero-summary-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.hero-summary-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface-raised) 86%, transparent);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .hero-pillars {
@@ -168,6 +189,7 @@ p {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-raised);
+  box-shadow: var(--shadow-soft);
 }
 
 .hero-pillar-value {
@@ -181,6 +203,12 @@ p {
   margin-bottom: 0;
   font-size: 13px;
   color: var(--muted);
+}
+
+.hero-footnote {
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .eyebrow,
@@ -256,6 +284,7 @@ h2 {
 .workspace-panel {
   margin-top: 18px;
   padding: 28px;
+  box-shadow: var(--shadow-strong);
 }
 
 .empty-state-card {
@@ -285,6 +314,8 @@ h2 {
 
 .panel-head {
   margin-bottom: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
 }
 
 .analyze-form {
@@ -389,11 +420,12 @@ button:disabled {
 }
 
 .model-report-card {
-  padding: 18px;
+  padding: 20px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 8px;
   box-shadow: var(--shadow-soft);
+  border-top: 3px solid color-mix(in srgb, var(--accent) 38%, transparent);
 }
 
 .model-report-header {
@@ -448,7 +480,7 @@ button:disabled {
   grid-template-columns: auto minmax(0, 1fr);
   gap: 18px;
   align-items: center;
-  padding: 18px 20px;
+  padding: 20px 22px;
   border: 1px solid var(--border);
   border-radius: 8px;
   box-shadow: var(--shadow-strong);
@@ -531,7 +563,7 @@ button:disabled {
 .batch-results-panel,
 .tips-card,
 .examples-card {
-  padding: 18px;
+  padding: 20px;
   background: var(--surface-raised);
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -596,6 +628,7 @@ button:disabled {
 .result-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-top: 16px;
+  gap: 18px;
 }
 
 .result-grid-secondary {
@@ -858,19 +891,19 @@ button:disabled {
 .batch-summary-cards {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 14px;
   margin-bottom: 16px;
 }
 
 .batch-insights-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 14px;
   margin-bottom: 18px;
 }
 
 .batch-summary-card {
-  padding: 14px 16px;
+  padding: 16px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-raised);
@@ -879,7 +912,7 @@ button:disabled {
 
 .threatlens-shell {
   display: grid;
-  gap: 18px;
+  gap: 20px;
 }
 
 .threatlens-summary-card {
@@ -909,14 +942,14 @@ button:disabled {
 .threatlens-summary-copy {
   margin-bottom: 0;
   font-size: 15px;
-  line-height: 1.6;
+  line-height: 1.65;
   color: var(--text);
 }
 
 .threatlens-briefing {
   margin-bottom: 0;
   font-size: 15px;
-  line-height: 1.7;
+  line-height: 1.65;
   color: var(--text);
 }
 
@@ -955,7 +988,7 @@ button:disabled {
 .threatlens-spotlight-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 14px;
 }
 
 .threatlens-spotlight-card {
@@ -1020,7 +1053,7 @@ button:disabled {
 .model-health-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 14px;
   margin: 14px 0;
 }
 
@@ -1048,6 +1081,7 @@ button:disabled {
 .batch-toolbar {
   margin-bottom: 14px;
   justify-content: space-between;
+  gap: 14px;
 }
 
 .batch-control {
@@ -1093,6 +1127,11 @@ button:disabled {
   top: 0;
   background: var(--surface-raised);
   z-index: 1;
+}
+
+.batch-row-main:nth-of-type(4n + 1) td,
+.batch-row-main:nth-of-type(4n + 2) td {
+  background: color-mix(in srgb, var(--surface) 42%, transparent);
 }
 
 .batch-url-cell,
@@ -1398,7 +1437,7 @@ button:disabled {
 
 .advanced-details {
   margin-top: 16px;
-  padding: 14px 16px;
+  padding: 16px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-raised);
@@ -1556,6 +1595,11 @@ button:disabled {
   .threatlens-actions {
     align-items: stretch;
   }
+
+  .hero-summary-strip {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 
 @media (max-width: 700px) {
@@ -1576,6 +1620,10 @@ button:disabled {
     font-size: 30px;
   }
 
+  .result-priority-value {
+    font-size: 34px;
+  }
+
   .sample-row {
     flex-direction: column;
   }
@@ -1590,5 +1638,9 @@ button:disabled {
   .batch-insights-grid,
   .confusion-matrix {
     grid-template-columns: 1fr;
+  }
+
+  .batch-table {
+    min-width: 560px;
   }
 }
