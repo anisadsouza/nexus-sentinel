@@ -1,155 +1,169 @@
 # Nexus Sentinel
 
-Nexus Sentinel is a phishing-analysis dashboard for checking suspicious links one at a time or in batches from a CSV file.
+Nexus Sentinel is a phishing analysis platform for checking suspicious links, understanding why they may be risky, and spotting broader phishing patterns across saved results.
 
-The product focuses on three things:
+It combines rule-based URL analysis, live page and redirect checks, and a machine learning layer with SHAP-backed explainability. ThreatLens builds on top of saved scans to turn individual results into trends, repeated themes, and intelligence-style summaries.
 
-- clear link risk scoring
-- explanations that a normal person can actually understand
-- a lightweight ML layer with SHAP-backed reasoning
-
-It now also includes **ThreatLens**, an intelligence layer that looks across saved scans and turns them into themes, trends, and grouped threat signals.
-
-It is still being built locally today, but the direction is toward a public web product later.
-
-## Core Experience
+## What It Does
 
 ### Single Link Analysis
 
-You can paste one URL and Nexus Sentinel will inspect:
+Submit one URL and Nexus Sentinel returns:
 
-- URL structure
-- suspicious keywords
-- risky website endings such as `.top` and `.xyz`
-- IP-based hostnames
-- encoded characters
-- redirect behavior
+- a risk score out of 100
+- a `safe`, `suspicious`, or `phishing` classification
+- plain-language reasons behind the result
 - live page signals such as login forms, password fields, hidden fields, urgent wording, and embedded frames
-
-The result includes:
-
-- risk score out of 100
-- `safe`, `suspicious`, or `phishing` classification
-- plain-language explanations
-- page check details
-- destination check details
+- destination and redirect checks
 - model-based explanation signals
 
 ### Batch CSV Analysis
 
-You can upload a CSV with up to 100 URLs and review them in a table.
+Upload a CSV file with up to 100 URLs and review the results together.
 
-The batch workflow now supports:
+The batch workflow supports:
 
 - summary cards
-- insight cards
-- filtering by result type
-- sorting by score, model risk, or URL
-- row-level explanation expansion
+- filtering and sorting
+- row-level explanations
 - CSV export of analyzed results
 - a sample CSV shortcut in the interface
 
-### Educational Guidance
-
-The interface also includes:
-
-- “Why this matters” tooltips
-- plain-language risk tips
-- safe example links for testing
-
-The goal is not just detection. It is to help someone understand why a link deserves caution.
-
 ### ThreatLens
 
-ThreatLens sits on top of saved Nexus Sentinel results and answers a different question:
+ThreatLens is the intelligence layer built on top of saved Nexus Sentinel results.
 
-- Nexus Sentinel: `Is this URL risky?`
-- ThreatLens: `What are all these saved results telling us together?`
+Instead of only asking, "Is this URL risky?", ThreatLens asks, "What do these results reveal together?"
 
-The current ThreatLens build includes:
+It helps surface:
 
-- grouped threat clusters
-- theme and category rollups
-- repeated warning-sign insights
+- repeated phishing groups
+- common scam themes
+- activity trends over time
+- repeated warning patterns
+- likely brand targeting patterns
 - short intelligence-style summaries
-- activity trend comparisons
-- downloadable ThreatLens JSON reports
 
-## Detection Layers
+## Detection Approach
 
-Nexus Sentinel currently combines:
+Nexus Sentinel uses multiple detection layers instead of relying on one signal.
 
-1. **Rule-based analysis**
-   - direct scoring rules for URL and live page signals
+### Rule-Based Analysis
 
-2. **Live page and redirect checks**
-   - login/password form detection
-   - urgent wording detection
-   - external script detection
-   - external form action detection
-   - hidden field count
-   - iframe detection
-   - brand wording mismatch clues
-   - redirect chain analysis
-   - cross-domain hops
-   - HTTPS-to-HTTP downgrade detection
+The rule engine scores URL and page signals such as:
 
-3. **Machine learning**
-   - a dataset-backed classifier
-   - model comparison and selection
-   - calibrated probabilities
-   - SHAP-based explanation signals when the ML environment is available
+- suspicious keywords
+- unusual domain endings
+- IP-based hostnames
+- encoded characters
+- redirect behavior
+- live page risk indicators
 
-## ML and Explainability
+### Live Page and Redirect Checks
 
-Nexus Sentinel includes a real dataset-backed ML layer alongside the rule engine.
+The system can inspect:
 
-- primary model family: tree-based classifiers
-- selected model in the current build: `RandomForestClassifier`
+- login and password forms
+- urgent wording
+- hidden fields
+- embedded frames
+- external scripts
+- external form actions
+- brand wording mismatch clues
+- cross-domain redirects
+- HTTPS-to-HTTP downgrades
+
+### Machine Learning and Explainability
+
+The platform includes a dataset-backed machine learning layer alongside the rule engine.
+
+- selected model: `RandomForestClassifier`
 - explanation layer: `SHAP`
 - calibration: sigmoid calibration when available
-- fallback path: lightweight local proxy model if the full ML stack is unavailable
-
-### Training Data
-
-- dataset source: `ESDAUNG PhishDataset balanced set`
-- dataset size: `20,000` labeled URL rows
 - train/test split: `80/20`
-- training rows: `16,000`
-- test rows: `4,000`
+- dataset: `ESDAUNG PhishDataset balanced set`
+- labeled rows: `20,000`
 
-The current build can also resolve multiple local dataset files through the configured dataset path and tracks dataset versions in the model report.
-
-### Current Benchmark
-
-The current held-out benchmark in this build is based on the real dataset-backed model report:
+Current held-out benchmark snapshot:
 
 - accuracy: `0.8905`
 - precision: `0.9194`
 - recall: `0.8560`
 - F1 score: `0.8866`
 
-The app also surfaces additional evaluation details in the dashboard model report, including:
+The dashboard also exposes:
 
 - confusion matrix
 - ROC AUC
 - average precision
 - candidate model comparison
 - decision thresholds
-- recent benchmark history
-- dataset set/version tracking when multiple local datasets are used
+- benchmark history
+- rule-versus-model agreement
 
-## Current Stack
+## What Makes It Different
 
-- Python
-- `wsgiref.simple_server`
-- HTML, CSS, JavaScript
-- `urllib.parse`
-- `ipaddress`
-- `unittest`
-- optional local ML stack in `requirements-ml.txt`
+Nexus Sentinel is designed as more than a phishing detector.
 
-This is still a lightweight build. A larger framework has not been introduced yet.
+It is:
+
+- a link analysis tool
+- an explainability-focused safety tool
+- a lightweight threat intelligence platform
+
+The first answer stays simple enough for everyday use, while deeper technical details are still available when needed.
+
+## Current Status
+
+Already working:
+
+- single-link analysis
+- batch CSV analysis
+- rule-based scoring
+- live page checks
+- redirect checks
+- AI explanation layer
+- SHAP-backed model flow
+- ThreatLens summaries and grouping
+- downloadable CSV and JSON reports
+- UI explanations and safety tips
+- automated test coverage for core flows
+
+Remaining work:
+
+- deployment prep and production configuration
+- final public testing
+- model hardening with broader datasets
+- threshold tuning and benchmark refreshes
+- false-positive reduction
+- responsive and mobile QA
+- final naming and wording polish
+
+## Run Locally
+
+Create a virtual environment, install the base dependencies, and start the dashboard:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m nexus_sentinel.web
+```
+
+The dashboard runs on `http://127.0.0.1:9010` by default and will try the next available port through `9029` if needed.
+
+To analyze a single URL from the command line:
+
+```bash
+python -m nexus_sentinel.cli https://example.com/login
+```
+
+Optional ML dependencies are listed in `requirements-ml.txt`.
+
+## Test
+
+```bash
+python -m unittest
+```
 
 ## Project Structure
 
@@ -157,10 +171,12 @@ This is still a lightweight build. A larger framework has not been introduced ye
 NexusSentinel/
 ├── nexus_sentinel/
 │   ├── __init__.py
+│   ├── cli.py
 │   ├── detector.py
 │   ├── live_checks.py
 │   ├── ml.py
 │   ├── service.py
+│   ├── url_features.py
 │   ├── web.py
 │   └── webapp/
 │       ├── app.js
@@ -170,25 +186,10 @@ NexusSentinel/
 │   ├── test_detector.py
 │   ├── test_service.py
 │   └── test_web.py
+├── requirements-ml.txt
 └── README.md
 ```
 
-## What Is Already Working
+## Direction
 
-- single URL analysis
-- batch CSV analysis
-- rule-based phishing scoring
-- live page checks
-- redirect tracing checks
-- educational tooltips and risk explanations
-- model report panel in the UI
-- SHAP-backed explanation flow
-- rule-versus-model agreement view
-- candidate model comparison in the report
-- benchmark history in the model report
-- downloadable batch result CSV
-- downloadable single-result JSON
-- downloadable model report JSON
-- downloadable ThreatLens report JSON
-- theme toggle
-- test coverage for core flows
+The long-term direction for Nexus Sentinel is a public web product with stronger model quality, clear explainability, and broader phishing intelligence through ThreatLens.
