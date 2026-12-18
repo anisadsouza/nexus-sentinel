@@ -13,11 +13,11 @@ from nexus_sentinel.web import DashboardApp
 PASSWORD = "correct horse battery"
 
 
-def call(app, method, path, payload=None, cookie=None, query="", origin=None, address="198.51.100.7"):
+def call(app, method, path, payload=None, cookie=None, query="", origin=None, address="198.51.100.7", headers=None, raw_body=None):
     """Run one request; returns (status code, headers, parsed JSON or text)."""
     environ = {}
     setup_testing_defaults(environ)
-    body = json.dumps(payload).encode() if payload is not None else b""
+    body = raw_body if raw_body is not None else (json.dumps(payload).encode() if payload is not None else b"")
     environ.update(
         {
             "PATH_INFO": path,
@@ -34,6 +34,7 @@ def call(app, method, path, payload=None, cookie=None, query="", origin=None, ad
         environ["HTTP_COOKIE"] = cookie
     if origin:
         environ["HTTP_ORIGIN"] = origin
+    environ.update(headers or {})
     result = {}
 
     def start_response(status, headers, exc_info=None):

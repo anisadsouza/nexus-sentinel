@@ -750,10 +750,10 @@ def _build_generated_summary(
     largest_group = top_groups[0]["size"] if top_groups else 0
 
     return (
-        f"{phishing_pct}% of saved scans were classified as phishing. "
-        f"The most common theme so far is {top_theme.lower()}, and the most repeated warning sign "
-        f"is {top_signal.lower()}. "
-        f"The largest related threat group currently contains {largest_group} link"
+        f"{phishing_pct}% of your saved checks looked like phishing. "
+        f"The most common kind of scam is {top_theme.lower()}, and the warning sign we see most often is "
+        f"“{top_signal[:1].lower() + top_signal[1:]}”. "
+        f"The biggest group of similar links has {largest_group} link"
         f"{'' if largest_group == 1 else 's'}."
     )
 

@@ -182,11 +182,27 @@ class FeedManagerTests(unittest.TestCase):
                 def __exit__(self, *a):
                     return False
             from unittest.mock import patch
-            with patch("urllib.request.urlopen", return_value=Response(big)):
+            with patch("urllib.request.OpenerDirector.open", return_value=Response(big)):
                 with self.assertRaises(feeds.FeedError):
                     feeds._download("https://feeds.test/x.csv.bz2")
         finally:
             feeds.MAX_DOWNLOAD_BYTES = original
+
+
+class TransportTests(unittest.TestCase):
+    def test_feeds_only_over_https(self):
+        self.assertTrue(all(source["url"].startswith("https://") for source in feeds.SOURCES.values()))
+        with self.assertRaises(feeds.FeedError):
+            feeds._download("http://feeds.test/list.txt")
+
+    def test_redirect_away_from_https_refused(self):
+        import urllib.request
+
+        handler = feeds._HttpsOnlyRedirects()
+        request = urllib.request.Request("https://feeds.test/list.txt")
+        with self.assertRaises(feeds.FeedError):
+            handler.redirect_request(request, None, 302, "Found", {}, "http://evil.test/list.txt")
+        self.assertIsNotNone(handler.redirect_request(request, None, 302, "Found", {}, "https://cdn.feeds.test/list.txt"))
 
 
 if __name__ == "__main__":

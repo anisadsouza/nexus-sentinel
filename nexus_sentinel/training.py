@@ -338,7 +338,8 @@ def train_engine(dataset_paths: Sequence[Path], progress=print) -> tuple[dict[st
         }
         data[name]["domains"] = {domain_of(url) for url in urls}
     overlap = (data["train"]["domains"] & data["test"]["domains"]) | (data["train"]["domains"] & data["validation"]["domains"])
-    assert not overlap, "domain leakage between splits"
+    if overlap:  # explicit: asserts vanish under python -O
+        raise RuntimeError(f"domain leakage between splits ({len(overlap)} domains)")
 
     # 3. candidates on train, selection on validation
     from sklearn.metrics import average_precision_score, roc_auc_score

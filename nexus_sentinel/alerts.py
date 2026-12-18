@@ -299,7 +299,10 @@ def _post_webhook(url: str, payload: bytes, headers: dict[str, str]) -> bool:
     """POST to a public https endpoint, with the same SSRF protection as live checks."""
     from nexus_sentinel.netsafe import FetchPolicy, _PinnedHTTPSConnection, resolve_public_addresses, trusted_tls_context, validate_url
 
-    policy = FetchPolicy.from_env(allowed_ports=frozenset({443}))
+    # Private addresses only with an explicit, webhook-specific switch (an
+    # intranet receiver); the live-inspection setting does not apply here.
+    allow_private = os.environ.get("NEXUS_SENTINEL_ALERT_WEBHOOK_ALLOW_PRIVATE", "").strip() == "1"
+    policy = FetchPolicy(allowed_ports=frozenset({443}), allow_private=allow_private)
     scheme, host, port, target = validate_url(url, policy)
     if scheme != "https":
         return False

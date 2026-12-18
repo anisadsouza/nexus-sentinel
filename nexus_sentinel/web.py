@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 from socketserver import ThreadingMixIn
 from urllib.parse import unquote, parse_qs, urlparse
-from wsgiref.simple_server import WSGIServer, make_server
+from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 from nexus_sentinel.auth import LOCAL_USER, AuthError, AuthManager, ROLES, has_role
 from nexus_sentinel.jobs import JobError, JobManager
@@ -38,11 +38,24 @@ SECURITY_HEADERS = [
     ("X-Frame-Options", "DENY"),
     ("Referrer-Policy", "no-referrer"),
     ("Cache-Control", "no-store"),
+    # Other sites can't embed our responses or keep a handle on our window.
+    ("Cross-Origin-Resource-Policy", "same-origin"),
+    ("Cross-Origin-Opener-Policy", "same-origin"),
+    ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"),
+    ("Server", "NexusSentinel"),  # wsgiref would otherwise send its exact Python version
 ]
+if os.environ.get("NEXUS_SENTINEL_SECURE_COOKIES", "").strip() == "1":
+    SECURITY_HEADERS.append(("Strict-Transport-Security", "max-age=31536000"))
 
 
 class _ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
     daemon_threads = True
+
+
+class _QuietHandler(WSGIRequestHandler):
+    # Don't advertise the exact Python version in the Server header.
+    server_version = "NexusSentinel"
+    sys_version = ""
 
 
 def _allowed_hosts() -> set[str]:
@@ -223,7 +236,8 @@ class DashboardApp:
                 return self._json_response(start_response, 401, {"error": "Please sign in."})
             try:
                 payload = self._read_json_body(environ)
-                self.auth.login(user["username"], str(payload.get("current_password", "")), address)  # re-check, throttled
+                if not self.auth.confirm_password(user["username"], str(payload.get("current_password", "")), address):
+                    raise AuthError("The current password is wrong (or there were too many tries).")
                 self.auth.set_password(user["username"], str(payload.get("new_password", "")))
             except AuthError as error:
                 return self._json_response(start_response, 400, {"error": str(error)})
@@ -760,7 +774,7 @@ def main() -> None:
     if os.environ.get("NEXUS_SENTINEL_ALERTS", "on").strip().lower() not in ("off", "0", "false"):
         app._service.alerts.start_scheduler()
     host, port = _pick_available_address(DEFAULT_HOST, DEFAULT_PORT)
-    with make_server(host, port, app, server_class=_ThreadingWSGIServer) as server:
+    with make_server(host, port, app, server_class=_ThreadingWSGIServer, handler_class=_QuietHandler) as server:
         print(f"Nexus Sentinel dashboard running on http://{host}:{port}")
         server.serve_forever()
 
@@ -802,6 +816,15 @@ def _reject_unsafe_request(environ: dict, method: str) -> tuple[int, str] | None
     hostname = host_header.rsplit(":", 1)[0] if not host_header.startswith("[") else host_header.split("]")[0] + "]"
     if hostname.lower() not in _allowed_hosts():
         return 403, "This host name is not allowed. Set NEXUS_SENTINEL_ALLOWED_HOSTS to permit it."
+
+    # Browsers label every request with Sec-Fetch-Site. The API only answers
+    # this site's own pages or a typed address, never another site (including
+    # other apps on localhost), so GETs that save (analyze?private=0) or export
+    # can't be triggered from elsewhere even while sign-in is off.
+    path = str(environ.get("PATH_INFO") or "")
+    fetch_site = str(environ.get("HTTP_SEC_FETCH_SITE") or "").strip().lower()
+    if path.startswith("/api/") and fetch_site in ("cross-site", "same-site"):
+        return 403, "Requests from other websites are not allowed."
 
     if method == "POST":
         # A browser always sends Origin on cross-site POSTs: refuse foreign ones.

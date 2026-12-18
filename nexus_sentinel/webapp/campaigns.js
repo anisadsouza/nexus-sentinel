@@ -1,3 +1,24 @@
+// Plain names for the evidence kinds and timeline events the graph reports.
+const KIND_TEXT = {
+  ip: "server address", nameserver: "name server", mail_server: "mail server", tls_certificate: "security certificate",
+  registrar: "registrar", dom_simhash: "page template", favicon: "site icon", form_collector: "where form data goes",
+  tracking_id: "tracking ID", telegram_bot: "Telegram bot", landing_domain: "redirect destination", brand_target: "brand imitated",
+};
+const EVENT_TEXT = {
+  first_seen: "First checked", verdict_changed: "Result changed", page_online: "Page back online", page_offline: "Page went offline",
+  campaign_started: "Group started", domain_joined: "Website joined", new_target_brand: "New brand imitated",
+};
+function kindText(kind) {
+  return KIND_TEXT[kind] || String(kind || "").replaceAll("_", " ");
+}
+function eventText(type) {
+  const value = String(type || "");
+  if (EVENT_TEXT[value]) {
+    return EVENT_TEXT[value];
+  }
+  return value.endsWith("_changed") ? `${sentenceCase(kindText(value.slice(0, -8)))} changed` : value.replaceAll("_", " ");
+}
+
 // Campaigns tab: evidence-based infrastructure campaigns, explanations,
 // timelines, domain history and a relationship graph.
 // Relies on helpers defined in app.js (esc, buildEmptyStateCard,
@@ -72,20 +93,20 @@ function renderCampaignList(campaigns, overview) {
               <div class="campaign-card-head">
                 <span class="risk-pill ${campaignToneClass(campaign.verdict)}">${esc(campaignVerdictShort(campaign.verdict))}</span>
                 <span class="meta-pill">Urgency ${esc(campaign.priority ?? 0)}/100</span>
-                <span class="meta-pill campaign-status-${esc(campaign.status || "unknown")}">${esc(sentenceCase(campaign.status || "unknown"))}</span>
+                <span class="meta-pill campaign-status-${esc(campaign.status || "unknown")}">${esc(campaignStatusText(campaign.status))}</span>
                 <span class="meta-pill">${esc(campaign.size)} websites</span>
               </div>
               <p class="factor-title">${esc(campaign.domains.slice(0, 3).join(", "))}${campaign.domains.length > 3 ? ` +${campaign.domains.length - 3}` : ""}</p>
-              <p class="factor-impact">They share: ${esc((campaign.linking_evidence || []).map((item) => item.label.toLowerCase()).join(", ") || "shared infrastructure")}</p>
-              <p class="factor-impact">${esc(formatTimestamp(campaign.first_seen))} → ${esc(formatTimestamp(campaign.last_seen))}${campaign.brands && campaign.brands.length ? ` · targets ${esc(campaign.brands.join(", "))}` : ""}</p>
+              <p class="factor-impact">They share: ${esc((campaign.linking_evidence || []).map((item) => kindText(item.kind)).join(", ") || "the same setup")}</p>
+              <p class="factor-impact">${esc(formatTimestamp(campaign.first_seen))} → ${esc(formatTimestamp(campaign.last_seen))}${campaign.brands && campaign.brands.length ? ` · imitates ${esc(campaign.brands.join(", "))}` : ""}</p>
             </button>
           `
         )
         .join("")
     : buildEmptyStateCard(
-        "No campaigns yet",
-        "No linked infrastructure found",
-        "Campaigns appear when saved live scans share real evidence: the same certificate, tracking ID, form collector, Telegram bot, landing site, or a template plus another signal. Run live checks with “Save to history” to build the graph."
+        "No groups yet",
+        "No linked websites found",
+        "Groups appear when saved thorough checks share something that is hard to share by accident: the same security certificate, tracking ID, place form data is sent, Telegram bot or redirect destination."
       );
 
   campaignsPanel.innerHTML = `
@@ -129,46 +150,46 @@ function renderCampaignDetail(container, campaign, graph) {
     <article class="campaign-detail">
       <div class="campaign-detail-head">
         <div>
-          <p class="section-kicker">Campaign ${esc(campaign.id)}</p>
+          <p class="section-kicker">Group ${esc(campaign.id)}</p>
           <h3 class="empty-state-title">${esc(campaign.verdict_label)}</h3>
-          <p class="factor-impact">${esc(campaign.size)} domains · ${esc((campaign.links || []).length)} evidence links · first seen ${esc(formatTimestamp(campaign.first_seen))} · ${esc(sentenceCase(campaign.status || "unknown"))}</p>
+          <p class="factor-impact">${esc(campaign.size)} websites · ${esc((campaign.links || []).length)} connection${(campaign.links || []).length === 1 ? "" : "s"} between them · first seen ${esc(formatTimestamp(campaign.first_seen))} · ${esc(campaignStatusText(campaign.status))}</p>
         </div>
         <div class="report-links">
-          <a class="report-link" href="/reports/campaign/${encodeURIComponent(campaign.id)}" target="_blank" rel="noopener">Investigation report</a>
-          <a class="report-link" href="/api/reports/campaign/${encodeURIComponent(campaign.id)}?format=md">Markdown</a>
+          <a class="report-link" href="/reports/campaign/${encodeURIComponent(campaign.id)}" target="_blank" rel="noopener">Printable report</a>
+          <a class="report-link" href="/api/reports/campaign/${encodeURIComponent(campaign.id)}?format=md">Report as text (Markdown)</a>
           <a class="report-link needs-analyst" href="/api/stix/campaign/${encodeURIComponent(campaign.id)}" title="STIX 2.1 file that other security tools can import">For security tools (STIX)</a>
         </div>
       </div>
       <section>
-        <p class="section-kicker">Priority ${esc(campaign.priority ?? 0)} / 100</p>
-        <ul class="evidence-notes">${(campaign.priority_reasons || []).map((item) => `<li>+${esc(item.points)} · ${esc(item.reason)}</li>`).join("")}</ul>
+        <p class="section-kicker">How urgent: ${esc(campaign.priority ?? 0)} out of 100</p>
+        <ul class="evidence-notes">${(campaign.priority_reasons || []).map((item) => `<li>${esc(item.reason)} <span class="muted">(+${esc(item.points)})</span></li>`).join("")}</ul>
       </section>
       <p class="campaign-caveat">${esc(campaign.caveat)}</p>
 
       <section>
-        <p class="section-kicker">Relationship graph</p>
-        <p class="helper-copy">Circles are domains (coloured by verdict). Diamonds are the shared evidence that connects them. Drag to rearrange.</p>
+        <p class="section-kicker">Map of connections</p>
+        <p class="helper-copy">Circles are websites (red: phishing, amber: be careful, green: looks safe). Diamonds are the things they share. Drag to move them.</p>
         <div class="graph-canvas" id="campaign-graph"></div>
       </section>
 
       <section>
-        <p class="section-kicker">Why these domains are linked</p>
+        <p class="section-kicker">Why these websites are linked</p>
         <div class="link-list">${(campaign.links || []).slice(0, 30).map(buildLinkCard).join("")}</div>
       </section>
 
       <section>
-        <p class="section-kicker">Members</p>
+        <p class="section-kicker">Websites in this group</p>
         <div class="batch-table-wrap">
           <table class="batch-table">
-            <thead><tr><th>Domain</th><th>Latest verdict</th><th>Analyst</th><th>Max risk</th><th>First seen</th><th>Scans</th><th></th></tr></thead>
+            <thead><tr><th>Website</th><th>Our result</th><th>Reviewed as</th><th>Highest score</th><th>First seen</th><th>Checks</th><th></th></tr></thead>
             <tbody>
               ${(campaign.members || [])
                 .map(
                   (member) => `
                     <tr>
                       <td>${esc(member.domain)}</td>
-                      <td><span class="risk-pill ${statusClass(member.classification)}">${esc(sentenceCase(member.classification || "unknown"))}</span></td>
-                      <td>${member.analyst_label ? `<span class="risk-pill ${member.analyst_label === "phishing" ? "status-phishing" : "status-safe"}">${esc(sentenceCase(member.analyst_label))}</span>` : "—"}</td>
+                      <td><span class="risk-pill ${statusClass(member.classification)}">${esc(member.classification ? humanVerdictTitle(member.classification) : "Unknown")}</span></td>
+                      <td>${member.analyst_label ? `<span class="risk-pill ${member.analyst_label === "phishing" ? "status-phishing" : "status-safe"}">${member.analyst_label === "phishing" ? "Phishing" : "Safe"}</span>` : "—"}</td>
                       <td>${esc(member.max_risk ?? "—")}</td>
                       <td>${esc(formatTimestamp(member.first_seen))}</td>
                       <td>${esc(member.scan_count ?? 0)}</td>
@@ -183,17 +204,17 @@ function renderCampaignDetail(container, campaign, graph) {
       </section>
 
       <section>
-        <p class="section-kicker">Shared values</p>
+        <p class="section-kicker">What they share</p>
         <div class="fact-grid">
           ${(campaign.shared_values || [])
             .slice(0, 16)
-            .map((item) => buildFactItem([`${item.label}${item.commodity ? " (shared provider, weak)" : ""}`, `${item.value} · ${item.members} domains`]))
-            .join("") || '<p class="content-note">No shared values.</p>'}
+            .map((item) => buildFactItem([`${item.label}${item.commodity ? " (common provider, weak clue)" : ""}`, `${item.value} · ${item.members} websites`]))
+            .join("") || '<p class="content-note">Nothing shared.</p>'}
         </div>
       </section>
 
       <section>
-        <p class="section-kicker">Timeline</p>
+        <p class="section-kicker">What happened when</p>
         ${buildTimeline(campaign.timeline || [])}
       </section>
       <div id="domain-history-detail"></div>
@@ -205,12 +226,16 @@ function renderCampaignDetail(container, campaign, graph) {
   renderGraph(document.getElementById("campaign-graph"), graph);
 }
 
+function campaignStatusText(status) {
+  return { active: "Active lately", dormant: "Quiet lately" }[status] || "Unknown";
+}
+
 function buildLinkCard(link) {
   return `
     <div class="link-card">
       <div class="link-card-head">
         <p class="factor-title">${esc(link.a)} ↔ ${esc(link.b)}</p>
-        <span class="risk-pill ${link.strength === "strong" ? "status-phishing" : "status-suspicious"}">${esc(sentenceCase(link.strength))} · ${esc(Math.round(link.score * 100))}%</span>
+        <span class="risk-pill ${link.strength === "strong" ? "status-phishing" : "status-suspicious"}" title="How sure we are these two are connected">${esc(link.strength === "strong" ? "Strong link" : "Possible link")} · ${esc(Math.round(link.score * 100))}%</span>
       </div>
       <ul class="evidence-list">
         ${(link.evidence || [])
@@ -230,7 +255,7 @@ function buildLinkCard(link) {
 
 function buildTimeline(events) {
   if (!events.length) {
-    return '<p class="content-note">No timeline events yet. Re-scanning domains over time records infrastructure changes.</p>';
+    return '<p class="content-note">Nothing recorded yet. Checking the websites again over time shows what changes.</p>';
   }
   return `
     <ol class="timeline">
@@ -239,7 +264,7 @@ function buildTimeline(events) {
         .map(
           (event) => `
             <li class="timeline-item timeline-${esc(timelineTone(event.type))}">
-              <p class="fact-label">${esc(formatTimestamp(event.at))} · ${esc(String(event.type).replaceAll("_", " "))}</p>
+              <p class="fact-label">${esc(formatTimestamp(event.at))} · ${esc(eventText(event.type))}</p>
               <p class="factor-impact">${esc(event.description)}</p>
             </li>
           `
@@ -269,7 +294,7 @@ async function loadDomainHistory(domain, targetId = null) {
     const values = history.values || {};
     const valueRows = Object.entries(values)
       .filter(([kind]) => !["brand_target"].includes(kind))
-      .map(([kind, spans]) => buildFactItem([kind.replaceAll("_", " "), spans.map((span) => `${span.value} (${formatShortDate(span.first_seen)}–${formatShortDate(span.last_seen)})`).slice(0, 4).join(", ")]))
+      .map(([kind, spans]) => buildFactItem([sentenceCase(kindText(kind)), spans.map((span) => `${span.value} (${formatShortDate(span.first_seen)}–${formatShortDate(span.last_seen)})`).slice(0, 4).join(", ")]))
       .join("");
     target.innerHTML = `
       <article class="campaign-detail">
@@ -424,7 +449,7 @@ function renderGraph(container, graph) {
     text.setAttribute("class", "graph-label");
     text.setAttribute("x", "14");
     text.setAttribute("y", "4");
-    const label = node.type === "domain" ? node.label : String(node.kind || node.label).replaceAll("_", " ");
+    const label = node.type === "domain" ? node.label : kindText(node.kind || node.label);
     text.textContent = label.length > 32 ? `${label.slice(0, 31)}…` : label;
     group.appendChild(text);
     enableDrag(group, svg, positions[i], update);
@@ -454,7 +479,7 @@ function renderGraph(container, graph) {
     swatch.className = "graph-legend-swatch";
     swatch.style.background = EVIDENCE_COLORS[kind] || "#94a3b8";
     item.appendChild(swatch);
-    item.appendChild(document.createTextNode(kind.replaceAll("_", " ")));
+    item.appendChild(document.createTextNode(kindText(kind)));
     legend.appendChild(item);
   });
   container.appendChild(legend);

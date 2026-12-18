@@ -254,7 +254,7 @@ class AuthManager:
         password = str(password or "")[:MAX_PASSWORD_LENGTH]
         keys = (f"user:{name}", f"addr:{address}")
         if self.throttle.blocked(*keys):
-            verify_password(password, self._dummy_hash)  # same cost either way
+            # No hashing here: blocked attempts must stay cheap (no CPU amplification).
             self.audit({"username": name or "?", "role": ""}, "login_blocked", name, "too many failed attempts", address)
             raise AuthError(GENERIC_LOGIN_ERROR)
         row = self._get(name)
@@ -276,6 +276,17 @@ class AuthManager:
         user = {"id": row["id"], "username": row["username"], "role": row["role"]}
         self.audit(user, "login", row["username"], "", address)
         return user, token
+
+    def confirm_password(self, username: str, password: str, address: str = "") -> bool:
+        """Re-check a signed-in user's password (e.g. before changing it). Throttled, no new session."""
+        keys = (f"user:{username}", f"addr:{address}")
+        if self.throttle.blocked(*keys):
+            return False
+        row = self._get(username)
+        if row and verify_password(str(password or "")[:MAX_PASSWORD_LENGTH], row["password_hash"]):
+            return True
+        self.throttle.fail(*keys)
+        return False
 
     def user_for_token(self, token: str | None) -> dict[str, object] | None:
         if not token or len(token) > 200:

@@ -210,7 +210,8 @@ def cross_validate(examples: list[Example], prior: dict[str, float]) -> dict[str
         if not test or not train:
             continue
         learned = fit(train, prior)
-        assert not ({e.domain for e in train} & {e.domain for e in test}), "website in both fit and held-out part"
+        if {e.domain for e in train} & {e.domain for e in test}:  # explicit: asserts vanish under python -O
+            raise RuntimeError("website in both fit and held-out part")
         size = sum(e.weight for e in test)
         expert_losses.append(_loss(test, prior) * size)
         learned_losses.append(_loss(test, learned) * size)

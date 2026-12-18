@@ -41,7 +41,7 @@ from nexus_sentinel.reputation import reputation_for
 
 SOURCES = {
     "openphish": {"name": "OpenPhish", "url": "https://openphish.com/feed.txt", "format": "lines"},
-    "phishtank": {"name": "PhishTank", "url": "http://data.phishtank.com/data/online-valid.csv.bz2", "format": "phishtank"},
+    "phishtank": {"name": "PhishTank", "url": "https://data.phishtank.com/data/online-valid.csv.bz2", "format": "phishtank"},
 }
 FEED_EVIDENCE = {"feed_url_listed": 2.0, "feed_domain_listed": 1.0}  # log-odds; no floor
 STALE_HOURS = 48
@@ -117,15 +117,28 @@ def parse_feed(fmt: str, payload: bytes) -> tuple[dict[str, dict[str, str]], int
     return entries, skipped
 
 
+class _HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    """Feeds decide verdict evidence, so they must not be readable or changeable
+    on the network: refuse any redirect that leaves HTTPS."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not str(newurl).lower().startswith("https://"):
+            raise FeedError(f"feed redirected away from HTTPS ({str(newurl)[:80]})")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _download(url: str) -> bytes:
     from nexus_sentinel.netsafe import trusted_tls_context
 
+    if not url.lower().startswith("https://"):
+        raise FeedError("feeds are only downloaded over HTTPS")
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=trusted_tls_context()), _HttpsOnlyRedirects())
     request = urllib.request.Request(url, headers={"User-Agent": "nexus-sentinel-feed/1.0"})
-    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS, context=trusted_tls_context()) as response:  # noqa: S310 (fixed feed URLs)
+    with opener.open(request, timeout=TIMEOUT_SECONDS) as response:  # nosec B310: https only, fixed feed URLs
         raw = response.read(MAX_DOWNLOAD_BYTES + 1)
     if len(raw) > MAX_DOWNLOAD_BYTES:
         raise FeedError("download larger than the size limit")
-    if url.endswith(".bz2"):
+    if url.split("?", 1)[0].endswith(".bz2"):
         decompressor = bz2.BZ2Decompressor()
         raw = decompressor.decompress(raw, MAX_DOWNLOAD_BYTES + 1)
         if len(raw) > MAX_DOWNLOAD_BYTES:

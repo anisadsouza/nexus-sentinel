@@ -28,8 +28,8 @@ INDICATOR_KINDS = {
     "dom_simhash": "Page template fingerprint",
 }
 CAVEAT = (
-    "This report is built from automated scans and saved history. Shared infrastructure suggests a common operator "
-    "but no single DNS, TLS or page signal proves malicious intent. Confirm before taking action that affects others."
+    "This report is built from automated checks and saved history. Websites that share these details are often run "
+    "by the same people, but no single detail proves it. Confirm before taking action that affects others."
 )
 
 

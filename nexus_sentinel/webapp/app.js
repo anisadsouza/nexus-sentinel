@@ -19,6 +19,9 @@ const THEME_STORAGE_KEY = "nexus-sentinel-theme";
 let currentBatchData = null;
 let currentSingleResult = null;
 let batchFilterValue = "all";
+const BATCH_PAGE = 50;
+const JOB_STATUS_TEXT = { queued: "waiting", running: "checking now", cancelling: "stopping", completed: "finished", cancelled: "stopped", failed: "failed" };  // rows drawn at a time; long lists stay quick on phones
+let batchShownCount = BATCH_PAGE;
 let batchSortValue = "score_desc";
 let currentThreatLensRange = "all";
 const ACTIVE_JOB_KEY = "nexus-sentinel-active-job";
@@ -171,6 +174,7 @@ batchAnalyzeButton.addEventListener("click", async () => {
 function startTrackingJob(job) {
   currentJob = job;
   batchFilterValue = "all";
+  batchShownCount = BATCH_PAGE;
   batchSortValue = "score_desc";
   window.localStorage.setItem(ACTIVE_JOB_KEY, job.id);
   setBatchButtonState(true);
@@ -355,7 +359,7 @@ async function loadRecentJobs() {
       return;
     }
     batchJobsList.innerHTML = `
-      <p class="section-kicker">Recent jobs</p>
+      <p class="section-kicker">Recent lists</p>
       <div class="job-list">
         ${jobs
           .slice(0, 8)
@@ -364,7 +368,7 @@ async function loadRecentJobs() {
               <div class="job-list-row">
                 <div>
                   <p class="factor-title">${esc(job.source_name || job.id)}</p>
-                  <p class="factor-impact">${esc(formatTimestamp(job.created_at))} · ${esc(job.mode)} · ${job.processed.toLocaleString()}/${job.total.toLocaleString()} · ${esc(job.status)}</p>
+                  <p class="factor-impact">${esc(formatTimestamp(job.created_at))} · ${esc(job.mode === "live" ? "Thorough" : "Quick")} · ${job.processed.toLocaleString()} of ${job.total.toLocaleString()} links · ${esc(JOB_STATUS_TEXT[job.status] || job.status)}</p>
                 </div>
                 <button type="button" class="secondary job-open-button" data-job-id="${esc(job.id)}">Open</button>
               </div>
@@ -376,6 +380,7 @@ async function loadRecentJobs() {
     batchJobsList.querySelectorAll(".job-open-button").forEach((button) => {
       button.addEventListener("click", () => {
         batchFilterValue = "all";
+        batchShownCount = BATCH_PAGE;
         openJob(button.dataset.jobId);
       });
     });
@@ -693,17 +698,17 @@ function renderBatchWorkspace() {
   batchResults.innerHTML = `
     <div class="batch-results-header">
       <div>
-        <p class="section-kicker">Batch Results</p>
-        <h2>CSV analysis results</h2>
-        <p class="panel-copy">Showing ${visibleCount.toLocaleString()} of ${totalCount.toLocaleString()} result${totalCount === 1 ? "" : "s"}${batchFilterValue === "all" ? "" : ` for ${filterLabel.toLowerCase()}`}. ${isJob && totalCount > visibleCount ? "Download the full results below. " : ""}Open any row for the full explanation.</p>
+        <p class="section-kicker">List results</p>
+        <h2>${esc(isJob && currentBatchData.job && currentBatchData.job.source_name ? `Results for ${currentBatchData.job.source_name}` : "Your results")}</h2>
+        <p class="panel-copy">${totalCount.toLocaleString()} link${totalCount === 1 ? "" : "s"}${batchFilterValue === "all" ? "" : ` marked “${filterLabel.toLowerCase()}”`}. ${isJob && totalCount > visibleCount ? "Download the file to get every row. " : ""}Tap “Show why” under a link to see the reasons.</p>
       </div>
       <div class="meta-strip">
         <span class="meta-pill">${isJob && currentBatchData.job.processed < currentBatchData.job.total
-          ? `${currentBatchData.job.processed.toLocaleString()} of ${currentBatchData.job.total.toLocaleString()} scanned`
-          : `${Number(summary.total_urls || currentBatchData.results.length).toLocaleString()} scanned`}</span>
-        <span class="meta-pill">${summary.safe || 0} safe</span>
-        <span class="meta-pill">${summary.suspicious || 0} suspicious</span>
-        <span class="meta-pill">${summary.phishing || 0} phishing</span>
+          ? `${currentBatchData.job.processed.toLocaleString()} of ${currentBatchData.job.total.toLocaleString()} checked`
+          : `${Number(summary.total_urls || currentBatchData.results.length).toLocaleString()} checked`}</span>
+        <span class="meta-pill">${summary.safe || 0} look safe</span>
+        <span class="meta-pill">${summary.suspicious || 0} be careful</span>
+        <span class="meta-pill">${summary.phishing || 0} likely phishing</span>
       </div>
     </div>
     <div class="batch-summary-cards">
@@ -726,14 +731,14 @@ function renderBatchWorkspace() {
       <label class="batch-control">
         <span>Sort</span>
         <select id="batch-sort">
-          <option value="score_desc">Highest risk first</option>
-          <option value="score_asc">Lowest risk first</option>
-          <option value="model_desc">Highest model risk first</option>
-          <option value="url_asc">URL A-Z</option>
+          <option value="score_desc">Most risky first</option>
+          <option value="score_asc">Least risky first</option>
+          <option value="model_desc">Link-pattern score first</option>
+          <option value="url_asc">Link A–Z</option>
         </select>
       </label>
       <button id="batch-export-button" type="button" class="secondary">Download CSV</button>
-      ${isJob ? '<button id="batch-export-jsonl-button" type="button" class="secondary">Download JSON lines</button>' : ""}
+      ${isJob ? '<button id="batch-export-jsonl-button" type="button" class="secondary">Download for developers (JSON)</button>' : ""}
     </div>
     <div class="batch-table-wrap">
       <table class="batch-table">
@@ -741,13 +746,14 @@ function renderBatchWorkspace() {
           <tr>
             <th>Link</th>
             <th>Result</th>
-            <th>Risk</th>
-            <th>AI View</th>
-            <th>Matches</th>
+            <th>Score</th>
+            <th title="How phishing-like the address itself looks to the trained model">Link pattern</th>
+            <th>Similar links</th>
           </tr>
         </thead>
         <tbody>
           ${results.length ? results
+            .slice(0, batchShownCount)
             .map(
               (item) => `
                 <tr class="batch-row-main">
@@ -757,15 +763,15 @@ function renderBatchWorkspace() {
                       <span class="batch-url-secondary">${esc(item.error || topRuleReason(item.score_breakdown))}</span>
                     </div>
                   </td>
-                  <td><span class="risk-pill ${statusClass(item.classification)}">${item.classification ? sentenceCase(item.classification) : "Failed"}</span></td>
+                  <td><span class="risk-pill ${statusClass(item.classification)}">${item.classification ? esc(humanVerdictTitle(item.classification)) : "Couldn't check"}</span></td>
                   <td><span class="batch-score-value">${item.risk_score ?? "—"}${item.risk_score == null ? "" : "/100"}</span></td>
                   <td>${formatModelRisk(item.ml_analysis)}</td>
-                  <td>${item.similar_group_size ?? 0} similar</td>
+                  <td>${esc(item.similar_group_size ?? 0)}</td>
                 </tr>
                 <tr class="batch-row-detail">
                   <td colspan="5">
                     <details class="batch-detail-toggle">
-                      <summary>Open explanation</summary>
+                      <summary>Show why</summary>
                       <div class="batch-detail-grid">
                         <div class="batch-detail-card">
                           <p class="section-kicker">Main warning signs</p>
@@ -774,7 +780,7 @@ function renderBatchWorkspace() {
                           </div>
                         </div>
                         <div class="batch-detail-card">
-                          <p class="section-kicker">AI signals</p>
+                          <p class="section-kicker">What the link-pattern model noticed</p>
                           <div class="batch-signal-list">
                             ${buildBatchModelSignals(item.ml_analysis)}
                           </div>
@@ -798,6 +804,7 @@ function renderBatchWorkspace() {
         </tbody>
       </table>
     </div>
+    ${results.length > batchShownCount ? `<div class="batch-more"><button type="button" class="secondary" id="batch-show-more">Show ${Math.min(BATCH_PAGE, results.length - batchShownCount)} more</button> <span class="muted">${batchShownCount.toLocaleString()} of ${results.length.toLocaleString()} shown</span></div>` : ""}
   `;
 
   bindBatchControls();
@@ -994,7 +1001,7 @@ function buildThreatLensMetric(label, value, copy) {
 function buildEmptyStateCard(kicker, title, copy, compact = false) {
   return `
     <article class="empty-state-card${compact ? " compact-empty-state" : ""}">
-      <p class="section-kicker">${kicker}</p>
+      <p class="section-kicker">${esc(kicker)}</p>
       ${title ? `<h3 class="empty-state-title">${esc(title)}</h3>` : ""}
       <p class="empty-state-copy">${esc(copy)}</p>
     </article>
@@ -1348,15 +1355,15 @@ function buildMlSummary(mlAnalysis, ruleClassification, ruleRiskScore) {
       </div>
       <div class="fact-item">
         <p class="fact-label">Data used</p>
-        <p class="fact-value">${mlAnalysis.training_source || "Unknown"}</p>
+        <p class="fact-value">${esc(mlAnalysis.training_source || "Unknown")}</p>
       </div>
       <div class="fact-item">
         <p class="fact-label">Training rows</p>
-        <p class="fact-value">${mlAnalysis.training_samples || "Unknown"}</p>
+        <p class="fact-value">${esc(mlAnalysis.training_samples || "Unknown")}</p>
       </div>
       <div class="fact-item">
         <p class="fact-label">AI version</p>
-        <p class="fact-value">${mlAnalysis.model_version || "Unknown"}</p>
+        <p class="fact-value">${esc(mlAnalysis.model_version || "Unknown")}</p>
       </div>
       <div class="fact-item">
         <p class="fact-label">Confidence tuning</p>
@@ -1506,11 +1513,11 @@ function buildModelReportPanel(report) {
         </div>
         <div class="fact-item">
           <p class="fact-label">Dataset</p>
-          <p class="fact-value">${report.training_source || "Unknown"}</p>
+          <p class="fact-value">${esc(report.training_source || "Unknown")}</p>
         </div>
         <div class="fact-item">
           <p class="fact-label">Data split</p>
-          <p class="fact-value">${splitLabel}</p>
+          <p class="fact-value">${esc(splitLabel)}</p>
         </div>
         <div class="fact-item">
           <p class="fact-label">Risk cutoffs</p>
@@ -1756,7 +1763,7 @@ function buildGoodSignalRows(features) {
         <div class="factor-row">
           <span class="factor-icon factor-good">✓</span>
           <div class="factor-copy">
-            <p class="factor-title">${row}</p>
+            <p class="factor-title">${esc(row)}</p>
           </div>
         </div>
       `
@@ -1980,7 +1987,7 @@ function humanizeFeatureName(name) {
 
 function formatModelRisk(mlAnalysis) {
   if (!mlAnalysis || mlAnalysis.status !== "available") {
-    return "Unavailable";
+    return "—";
   }
   return `${mlAnalysis.prediction_probability}%`;
 }
@@ -2322,10 +2329,19 @@ function bindBatchControls() {
   const sort = document.getElementById("batch-sort");
   const exportButton = document.getElementById("batch-export-button");
 
+  const more = document.getElementById("batch-show-more");
+  if (more) {
+    more.addEventListener("click", () => {
+      batchShownCount += BATCH_PAGE;
+      renderBatchWorkspace();
+    });
+  }
+
   if (filter) {
     filter.value = batchFilterValue;
     filter.addEventListener("change", () => {
       batchFilterValue = filter.value;
+      batchShownCount = BATCH_PAGE;
       if (currentBatchData && currentBatchData.jobId) {
         loadJobResults();
         return;
@@ -2338,6 +2354,7 @@ function bindBatchControls() {
     sort.value = batchSortValue;
     sort.addEventListener("change", () => {
       batchSortValue = sort.value;
+      batchShownCount = BATCH_PAGE;
       if (currentBatchData && currentBatchData.jobId) {
         loadJobResults();
         return;
@@ -2447,9 +2464,9 @@ function buildBatchInsights(allResults) {
   const topReason = topRepeatedRuleReason(results);
 
   const insights = [
-    ["Highest risk", `${highestRisk.risk_score}/100`, highestRisk.url],
-    ["Average risk score", `${Math.round(averageScore)}/100`, "Across the rows shown"],
-    ["Most common warning sign", topReason, "Across the rows shown"],
+    ["Riskiest link", `${highestRisk.risk_score}/100`, highestRisk.url],
+    ["Average score", `${Math.round(averageScore)}/100`, "Across the links loaded"],
+    ["Most common warning sign", topReason, "Across the links loaded"],
   ];
 
   return insights

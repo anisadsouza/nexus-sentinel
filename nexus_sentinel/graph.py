@@ -44,8 +44,8 @@ MAX_DEGREE = 250  # values shared by more domains than this are ignored entirely
 TEMPLATE_MAX_BITS = 3
 DEGREE_FREE_UNTIL = 5
 CAVEAT = (
-    "Shared infrastructure suggests a common operator or phishing kit, but no single "
-    "DNS, TLS or page signal proves malicious intent. Verdicts come from each site's own analysis."
+    "Websites that share these things are often run by the same people or built from the same "
+    "phishing kit, but no single shared detail proves it. Each website's result comes from its own check."
 )
 INFRA_HISTORY_KINDS = ("ip", "nameserver", "mail_server", "tls_certificate", "registrar")
 PAGE_HISTORY_KINDS = ("dom_simhash", "favicon", "form_collector", "tracking_id", "telegram_bot", "landing_domain")
@@ -252,7 +252,7 @@ class RelationshipGraph:
                 continue
             info = self._domain_info(members)
             ordered = sorted(members, key=lambda domain: (info.get(domain, {}).get("first_seen") or "", domain))
-            campaign_id = "cmp_" + hashlib.sha1(ordered[0].encode()).hexdigest()[:10]
+            campaign_id = "cmp_" + hashlib.sha1(ordered[0].encode(), usedforsecurity=False).hexdigest()[:10]
             internal = [
                 (pair_key, pair) for pair_key, pair in pairs.items()
                 if pair_key[0] in members and pair_key[1] in members and pair.score >= CAMPAIGN_THRESHOLD
@@ -470,7 +470,7 @@ class RelationshipGraph:
                 span["scans"] = int(span["scans"]) + 1
 
         events: list[dict[str, object]] = [
-            {"at": scans[0]["analyzed_at"], "type": "first_seen", "description": f"First seen in a saved scan ({scans[0]['classification']}, risk {scans[0]['risk_score']})."}
+            {"at": scans[0]["analyzed_at"], "type": "first_seen", "description": f"First saved check: {scans[0]['classification']}, score {scans[0]['risk_score']}/100."}
         ]
         previous_infra: dict[str, set[str]] | None = None
         previous_page: dict[str, set[str]] | None = None
@@ -482,7 +482,7 @@ class RelationshipGraph:
             at = scan["analyzed_at"]
             if scan["classification"] != previous_classification:
                 events.append({"at": at, "type": "verdict_changed",
-                               "description": f"Verdict changed from {previous_classification} to {scan['classification']} (risk {scan['risk_score']})."})
+                               "description": f"Result changed from {previous_classification} to {scan['classification']} (score {scan['risk_score']}/100)."})
                 previous_classification = scan["classification"]
             if "infrastructure" in collected:
                 page_up = "page" in collected
@@ -607,7 +607,7 @@ class RelationshipGraph:
                     "at": first_seen,
                     "type": "campaign_started" if index == 0 else "domain_joined",
                     "domain": domain,
-                    "description": f"{domain} first seen" + (" (earliest member)" if index == 0 else " and linked to the campaign"),
+                    "description": f"{domain} first seen" + (" (the first website in this group)" if index == 0 else " and linked to the group"),
                 })
         marks = ",".join("?" for _ in members[:500])
         start = events[0]["at"] if events else None
@@ -618,7 +618,7 @@ class RelationshipGraph:
         ):
             if start and row["first_seen"] > start:
                 events.append({"at": row["first_seen"], "type": "new_target_brand",
-                               "description": f"Campaign started targeting {row['value']} ({row['domains']} domain(s))."})
+                               "description": f"The group started imitating {row['value']} ({row['domains']} website{'s' if int(row['domains']) != 1 else ''})."})
         for domain in members[:50]:
             for event in self.domain_history(domain)["events"]:
                 if event["type"] not in {"first_seen"}:
@@ -662,7 +662,7 @@ def _add_intelligence(campaign: dict[str, object], labels: dict[str, str]) -> di
     cleared = sorted(domain for domain in members if labels.get(domain) == "legitimate")
     if confirmed:
         campaign["verdict"] = "confirmed_phishing_campaign"
-        campaign["verdict_label"] = f"Confirmed phishing campaign ({len(confirmed)} member(s) confirmed by an analyst)"
+        campaign["verdict_label"] = f"Confirmed phishing group ({len(confirmed)} website{'s' if len(confirmed) != 1 else ''} confirmed by a reviewer)"
     status = _campaign_status(campaign.get("last_seen"))
     reasons: list[dict[str, object]] = []
 
@@ -671,11 +671,11 @@ def _add_intelligence(campaign: dict[str, object], labels: dict[str, str]) -> di
             reasons.append({"points": int(round(points)), "reason": reason})
 
     add(_VERDICT_PRIORITY.get(str(campaign["verdict"]), 0), str(campaign["verdict_label"]))
-    add(min(20.0, 6.0 * math.log2(max(int(campaign["size"]), 1))), f"{campaign['size']} linked domains")
+    add(min(20.0, 6.0 * math.log2(max(int(campaign["size"]), 1))), f"{campaign['size']} linked websites")
     add(20 if status == "active" else 0, f"Active: seen in the last {ACTIVE_DAYS} days")
-    add(10 * float(campaign.get("strongest_link") or 0), f"Strongest link {round(float(campaign.get('strongest_link') or 0) * 100)}%")
-    add(5 if campaign.get("brands") else 0, "Targets " + ", ".join(campaign.get("brands") or []) if campaign.get("brands") else "")
-    add(5 if int(campaign.get("max_risk") or 0) >= 90 else 0, "A member scored 90 or more")
+    add(10 * float(campaign.get("strongest_link") or 0), f"Strongest connection {round(float(campaign.get('strongest_link') or 0) * 100)}% sure")
+    add(5 if campaign.get("brands") else 0, "Imitates " + ", ".join(campaign.get("brands") or []) if campaign.get("brands") else "")
+    add(5 if int(campaign.get("max_risk") or 0) >= 90 else 0, "A website in it scored 90 or more")
     priority = min(100, sum(int(item["points"]) for item in reasons))
     if cleared and len(cleared) == len(members):
         priority = 0
@@ -694,10 +694,10 @@ def _add_intelligence(campaign: dict[str, object], labels: dict[str, str]) -> di
 
 def _campaign_verdict(info: dict[str, dict[str, object]]) -> dict[str, str]:
     if any(int(item.get("phishing_scans", 0)) for item in info.values()):
-        return {"key": "phishing_campaign", "label": "Phishing campaign (at least one member classified as phishing)"}
+        return {"key": "phishing_campaign", "label": "Phishing group (at least one website judged phishing)"}
     if any(int(item.get("suspicious_scans", 0)) for item in info.values()):
-        return {"key": "suspicious_cluster", "label": "Suspicious related infrastructure"}
-    return {"key": "related_infrastructure", "label": "Related infrastructure (no malicious verdict)"}
+        return {"key": "suspicious_cluster", "label": "Related websites that need care"}
+    return {"key": "related_infrastructure", "label": "Related websites (none judged phishing)"}
 
 
 def _change_events(previous: dict[str, set[str]], current: dict[str, set[str]], at: str) -> list[dict[str, object]]:

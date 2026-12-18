@@ -1963,3 +1963,69 @@ body[data-role="analyst"] .needs-admin { display: none !important; }
 .password-dialog::backdrop { background: rgba(15, 23, 42, 0.45); }
 .admin-password { max-width: 190px; }
 #admin-create input { flex: 1 1 200px; width: auto; }
+
+/* =====================================================================
+   Step 8 polish: dark mode for the campaign/engine styles, phone layout,
+   readable inputs. Loaded last so it wins over the older blocks.
+   ===================================================================== */
+
+/* Text boxes use the normal font; only the link box keeps the code font,
+   which makes look-alike characters (paypa1, rn) easier to spot. */
+input { font-family: inherit; font-weight: 500; }
+#url-input { font-family: "SFMono-Regular", Consolas, monospace; font-weight: 600; }
+input::placeholder { color: var(--muted); font-weight: 400; }
+
+/* Campaigns, graph and score-breakdown colours follow the theme. */
+.campaign-card, .campaign-detail { background: var(--surface-raised); border-color: var(--border); color: var(--text); }
+.campaign-card:hover, .campaign-card:focus-visible { border-color: var(--accent); box-shadow: var(--shadow-soft); }
+.campaign-caveat { background: var(--amber-soft); border-color: var(--amber); color: var(--amber-text); }
+.link-card { border-color: var(--border); }
+.evidence-weight { color: var(--accent-strong); }
+.timeline { border-left-color: var(--border); }
+.graph-canvas { background: var(--surface); border-color: var(--border); }
+.graph-legend { border-top-color: var(--border); color: var(--factor-text); }
+.graph-label { fill: var(--text); }
+.graph-domain-shape { stroke: var(--surface-raised); }
+.engine-kind { background: var(--surface); color: var(--accent-strong); border: 1px solid var(--border); }
+.engine-kind-expert { color: var(--muted); }
+.engine-bar { background: var(--border); }
+.engine-value.raises, .engine-item-weight.raises { color: var(--red-text); }
+.engine-value.lowers, .engine-item-weight.lowers { color: var(--green-text); }
+.engine-floor { background: var(--red-soft); border-color: var(--danger); color: var(--red-text); }
+.engine-analyst { background: var(--surface); border-color: var(--border); color: var(--text); }
+.campaign-status-active { background: var(--red-soft); color: var(--red-text); }
+.campaign-status-dormant { background: var(--surface); color: var(--muted); }
+[data-theme="dark"] .batch-table thead th { background: var(--surface); color: var(--muted); }
+
+/* Grid children may shrink, so wide tables scroll inside their box instead of widening the page. */
+.campaign-detail > *, .admin-grid > *, .plain-section { min-width: 0; }
+.batch-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.batch-more { display: flex; align-items: center; gap: 12px; margin-top: 14px; flex-wrap: wrap; }
+
+@media (max-width: 700px) {
+  /* Tabs: one row that scrolls sideways, instead of a tall stack of buttons. */
+  .workspace-tabs {
+    display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 8px; padding-bottom: 4px;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity;
+  }
+  .workspace-tabs::-webkit-scrollbar { display: none; }
+  .workspace-tab { flex: 0 0 auto; width: auto; scroll-snap-align: start; }
+
+  /* Hero: keep the frame, drop what the tabs already say, so the link box is near the top. */
+  .hero-pillars { display: none; }
+  .hero-summary-strip { flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .hero-summary-pill { width: auto; }
+  .hero .lede { font-size: 15px; }
+
+  /* Top bar: wraps when signed in. */
+  .topbar-inner { flex-wrap: wrap; gap: 8px; }
+  .account-bar { flex-wrap: wrap; font-size: 13px; }
+  .account-bar > span { flex-basis: 100%; }
+
+  .campaign-detail { padding: 14px; }
+  .graph-svg { min-height: 260px; }
+  .report-links { gap: 8px 14px; }
+  .admin-password { max-width: none; flex: 1 1 140px; }
+  .alert-time { margin-left: 0; flex-basis: 100%; }
+}
+.evidence-list li { word-break: normal; overflow-wrap: anywhere; }
