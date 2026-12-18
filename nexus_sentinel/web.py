@@ -7,11 +7,12 @@ import os
 import socket
 from pathlib import Path
 from socketserver import ThreadingMixIn
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import unquote, parse_qs, urlparse
 from wsgiref.simple_server import WSGIServer, make_server
 
 from nexus_sentinel.jobs import JobError, JobManager
 from nexus_sentinel.live_checks import run_live_checks
+from nexus_sentinel import reports
 from nexus_sentinel.ml import get_model_report
 from nexus_sentinel.service import AnalysisService
 
@@ -100,6 +101,10 @@ class DashboardApp:
             return self._handle_analyze_batch(environ, start_response)
         if path == "/api/jobs" or path.startswith("/api/jobs/"):
             return self._handle_jobs(environ, start_response, path, method)
+        if (path.startswith("/api/reports/") or path.startswith("/reports/")) and method == "GET":
+            return self._handle_report(environ, start_response, path)
+        if path == "/api/feedback" or path.startswith("/api/feedback/"):
+            return self._handle_feedback(environ, start_response, path, method)
         if path.startswith(("/api/campaigns", "/api/domains/", "/api/relationships")) and method == "GET":
             return self._handle_graph(environ, start_response, path)
         if path == "/api/similar-groups":
@@ -267,6 +272,107 @@ class DashboardApp:
             )
             return body
         return self._json_response(start_response, 404, {"error": "Not found"})
+
+    def _handle_feedback(self, environ: dict, start_response, path: str, method: str) -> list[bytes]:
+        feedback = self._service.feedback
+        query = parse_qs(environ.get("QUERY_STRING", ""))
+        if path == "/api/feedback" and method == "GET":
+            label = (query.get("label") or [""])[0] or None
+            try:
+                limit = int((query.get("limit") or ["100"])[0])
+                offset = int((query.get("offset") or ["0"])[0])
+            except ValueError:
+                return self._json_response(start_response, 400, {"error": "limit and offset must be numbers."})
+            return self._json_response(
+                start_response, 200, {"feedback": feedback.list(limit=limit, offset=offset, label=label), "summary": feedback.summary()}
+            )
+        if path == "/api/feedback" and method == "POST":
+            try:
+                payload = self._read_json_body(environ)
+            except ValueError as error:
+                return self._json_response(start_response, 400, {"error": str(error)})
+            url = str(payload.get("url", "")).strip()
+            record = self._latest_saved_record(url)
+            if record is None and payload.get("engine_classification") in ("safe", "suspicious", "phishing"):
+                # Private scans are not saved; the dashboard sends the verdict it showed.
+                record = {"classification": payload["engine_classification"], "risk_engine": {"probability": payload.get("engine_probability")}}
+            try:
+                entry = feedback.add(
+                    url,
+                    str(payload.get("label", "")),
+                    scope=str(payload.get("scope", "url")),
+                    note=str(payload.get("note", "")),
+                    analyst=str(payload.get("analyst", "")),
+                    record=record,
+                )
+            except ValueError as error:
+                return self._json_response(start_response, 400, {"error": str(error)})
+            return self._json_response(start_response, 201, {"feedback": entry, "summary": feedback.summary()})
+        if path == "/api/feedback/export.csv" and method == "GET":
+            buffer = StringIO()
+            writer = csv.writer(buffer)
+            writer.writerow(["URLs", "Labels"])
+            for url, label in feedback.export_rows():
+                # Only real web URLs: they cannot start a spreadsheet formula,
+                # and the file stays usable as a training dataset.
+                if url.lower().startswith(("http://", "https://")):
+                    writer.writerow([url, label])
+            body = buffer.getvalue().encode("utf-8")
+            start_response(
+                "200 OK",
+                [
+                    ("Content-Type", "text/csv; charset=utf-8"),
+                    ("Content-Disposition", 'attachment; filename="nexus-sentinel-analyst-labels.csv"'),
+                    ("Content-Length", str(len(body))),
+                    *SECURITY_HEADERS,
+                ],
+            )
+            return [body]
+        parts = path.split("/")
+        if len(parts) == 5 and parts[4] == "retract" and method == "POST":
+            try:
+                feedback_id = int(parts[3])
+            except ValueError:
+                return self._json_response(start_response, 404, {"error": "Feedback not found."})
+            if not feedback.retract(feedback_id):
+                return self._json_response(start_response, 404, {"error": "Feedback not found or already retracted."})
+            return self._json_response(start_response, 200, {"retracted": feedback_id, "summary": feedback.summary()})
+        return self._json_response(start_response, 404, {"error": "Not found."})
+
+    def _handle_report(self, environ: dict, start_response, path: str) -> list[bytes]:
+        parts = [part for part in path.split("/") if part]
+        if parts[0] == "api":
+            parts = parts[1:]
+        if len(parts) != 3 or parts[1] not in ("domain", "campaign"):
+            return self._json_response(start_response, 404, {"error": "Not found."})
+        kind, subject = parts[1], unquote(parts[2]).strip().lower()[:253]
+        report = reports.domain_report(self._service, subject) if kind == "domain" else reports.campaign_report(self._service, subject)
+        if report is None:
+            return self._json_response(start_response, 404, {"error": f"No saved {kind} named {subject}."})
+        safe_name = "".join(ch if ch.isalnum() or ch in ".-_" else "_" for ch in subject)
+        if path.startswith("/reports/"):
+            body = reports.to_html(report).encode("utf-8")
+            start_response("200 OK", [("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(body))), *SECURITY_HEADERS])
+            return [body]
+        if (parse_qs(environ.get("QUERY_STRING", "")).get("format") or ["json"])[0] == "md":
+            body = reports.to_markdown(report).encode("utf-8")
+            start_response(
+                "200 OK",
+                [
+                    ("Content-Type", "text/markdown; charset=utf-8"),
+                    ("Content-Disposition", f'attachment; filename="nexus-sentinel-{kind}-{safe_name}.md"'),
+                    ("Content-Length", str(len(body))),
+                    *SECURITY_HEADERS,
+                ],
+            )
+            return [body]
+        return self._json_response(start_response, 200, {"report": report})
+
+    def _latest_saved_record(self, url: str) -> dict[str, object] | None:
+        if not url:
+            return None
+        row = self._service.store.query_one("SELECT record_json FROM scans WHERE url = ? ORDER BY id DESC LIMIT 1", (url,))
+        return json.loads(row["record_json"]) if row else None
 
     def _handle_graph(self, environ: dict, start_response, path: str) -> list[bytes]:
         graph = self._service.graph
