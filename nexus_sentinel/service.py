@@ -9,7 +9,11 @@ from pathlib import Path
 import threading
 from typing import Callable
 
+from dataclasses import replace
+
+from nexus_sentinel import risk_engine
 from nexus_sentinel.detector import analyze_url_with_live_checks
+from nexus_sentinel.feedback import FeedbackStore
 from nexus_sentinel.graph import RelationshipGraph
 from nexus_sentinel.store import Store
 
@@ -60,6 +64,7 @@ class AnalysisService:
             record.similar_group_id for record in self._records
         )
         self._graph = RelationshipGraph(self._store)
+        self._feedback = FeedbackStore(self._store)
 
     @property
     def store(self) -> Store:
@@ -68,6 +73,14 @@ class AnalysisService:
     @property
     def graph(self) -> RelationshipGraph:
         return self._graph
+
+    @property
+    def feedback(self) -> FeedbackStore:
+        return self._feedback
+
+    @property
+    def store(self) -> Store:
+        return self._store
 
     @property
     def has_live_fetcher(self) -> bool:
@@ -281,7 +294,7 @@ class AnalysisService:
         similar_group_id = _similar_group_id_for(detection.extracted_features)
         similar_group_size = int(group_counts.get(similar_group_id, 0)) + 1
 
-        return AnalysisRecord(
+        record = AnalysisRecord(
             url=url,
             analyzed_at=_timestamp_now(),
             saved_to_history=save,
@@ -298,6 +311,64 @@ class AnalysisService:
             infrastructure=detection.infrastructure,
             risk_engine=detection.risk_engine,
         )
+        return self._finalise_verdict(record)
+
+    def _finalise_verdict(self, record: AnalysisRecord) -> AnalysisRecord:
+        """Evidence that needs saved history: strong infrastructure links to
+        known phishing, then any analyst label (which overrides)."""
+        engine = dict(record.risk_engine)
+        if not engine:
+            return record
+        live = record.content_analysis.get("status") == "fetched" or (record.infrastructure or {}).get("status") == "collected"
+        if live:
+            items = self._relationship_evidence(storage_dict(record))
+            if items:
+                floor = risk_engine.RELATIONSHIP_FLOOR if items[0]["rule"] == "linked_to_confirmed_phishing" else None
+                engine = risk_engine.add_evidence(engine, "relationships", items, floor=floor)
+        engine = risk_engine.apply_analyst_verdict(engine, self._feedback.lookup(record.url))
+        if engine is record.risk_engine:
+            return record
+        return replace(record, risk_engine=engine, risk_score=int(engine["risk_score"]), classification=str(engine["classification"]))
+
+    def _relationship_evidence(self, record: dict[str, object]) -> list[dict[str, object]]:
+        try:
+            related = self._graph.related_for_record(record, limit=10).get("related", [])
+        except Exception:  # relationships must never break an analysis
+            return []
+        strong = [item for item in related if float(item.get("score", 0)) >= 0.8]
+        if not strong:
+            return []
+        domains = [str(item["domain"]) for item in strong]
+        analyst = self._feedback.labels_for_domains(domains)
+        best: tuple[float, dict[str, object]] | None = None
+        for item in strong:
+            domain = str(item["domain"])
+            if analyst.get(domain) == "legitimate":
+                continue
+            if analyst.get(domain) == "phishing":
+                rule, status = "linked_to_confirmed_phishing", "confirmed as phishing by an analyst"
+            elif self._latest_classification(domain) == "phishing":
+                rule, status = "linked_to_phishing", "classified as phishing"
+            else:
+                continue
+            weight = risk_engine.RELATIONSHIP_EVIDENCE[rule]
+            kinds = ", ".join(str(evidence.get("label", evidence.get("kind"))).lower() for evidence in item.get("evidence", [])[:3] if not evidence.get("commodity"))
+            candidate = {
+                "rule": rule,
+                "label": "Shares infrastructure with known phishing",
+                "reason": f"Strong link ({round(float(item['score']) * 100)}%) to {domain}, {status}: {kinds or 'shared infrastructure'}",
+                "log_odds": weight,
+                "domain": domain,
+            }
+            if best is None or weight > best[0]:
+                best = (weight, candidate)
+        return [best[1]] if best else []
+
+    def _latest_classification(self, domain: str) -> str | None:
+        row = self._store.query_one(
+            "SELECT classification FROM scans WHERE registered_domain = ? ORDER BY id DESC LIMIT 1", (domain,)
+        )
+        return str(row["classification"]) if row else None
 
 
 # Fields that are identical on every record (they describe the model, not

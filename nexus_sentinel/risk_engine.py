@@ -92,7 +92,16 @@ GROUP_LABELS = {
     "redirect": "Redirects",
     "infrastructure": "Infrastructure",
     "reputation": "Domain reputation",
+    "relationships": "Links to known phishing",
 }
+
+# Evidence added after the first verdict (batch 5).
+RELATIONSHIP_EVIDENCE = {
+    "linked_to_confirmed_phishing": 2.5,  # analyst-confirmed phishing domain
+    "linked_to_phishing": 1.5,  # domain the engine classified as phishing
+}
+RELATIONSHIP_FLOOR = "suspicious"  # a strong link to confirmed phishing is never "safe"
+ANALYST_LABELS = {"phishing": "phishing", "legitimate": "safe"}
 _VERDICT_ORDER = {"safe": 0, "suspicious": 1, "phishing": 2}
 
 
@@ -193,6 +202,7 @@ def assess(
             "rule_score": rule_score,
             "components": [_rules_only_component(breakdown)],
             "floors_applied": [floor for floor in floors if _VERDICT_ORDER[floor["minimum"]] > _VERDICT_ORDER[legacy_classification(rule_score)]],
+            "floors": floors,
             "thresholds": {"suspicious": 35, "phishing": 70, "scale": "rule points"},
             "notes": "The trained URL model is not available, so the verdict uses the rule score only.",
         }
@@ -284,6 +294,7 @@ def assess(
         "log_odds": round(log_odds, 3),
         "components": components,
         "floors_applied": [floor for floor in floors if _VERDICT_ORDER[floor["minimum"]] > _VERDICT_ORDER[classification]],
+        "floors": floors,
         "thresholds": {
             "suspicious": round(params.suspicious_threshold, 4),
             "phishing": round(params.phishing_threshold, 4),
@@ -356,3 +367,67 @@ def _rules_only_component(breakdown) -> dict[str, object]:
             for item in breakdown
         ],
     }
+
+
+def add_evidence(result: dict[str, object], group: str, items: list[dict[str, object]], floor: str | None = None) -> dict[str, object]:
+    """Return a copy of an assessment with extra fixed-weight evidence added.
+
+    Used for evidence that only exists after the first verdict, such as a
+    strong infrastructure link to a known phishing domain.
+    """
+    if not items:
+        return result
+    updated = dict(result)
+    components = [dict(component) for component in result.get("components", [])]
+    total = round(sum(float(item["log_odds"]) for item in items), 3)
+    components.append({"group": group, "label": GROUP_LABELS.get(group, group), "kind": "expert", "log_odds": total, "items": items})
+    updated["components"] = components
+    floors = list(result.get("floors") or [])
+    if floor:
+        floors.append({"rule": items[0]["rule"], "minimum": floor, "reason": str(items[0].get("reason") or "")})
+    updated["floors"] = floors
+    if result.get("engine") == "fused" and result.get("log_odds") is not None:
+        thresholds = result.get("thresholds") or {}
+        suspicious, phishing = float(thresholds["suspicious"]), float(thresholds["phishing"])
+        log_odds = float(result["log_odds"]) + total
+        probability = sigmoid(log_odds)
+        base = "phishing" if probability >= phishing else "suspicious" if probability >= suspicious else "safe"
+        score = display_score(probability, suspicious, phishing)
+        updated.update({"log_odds": round(log_odds, 3), "probability": round(probability, 4)})
+    else:
+        base = legacy_classification(int(result.get("rule_score") or 0))
+        score = int(result.get("rule_score") or 0)
+    classification = _apply_floor(base, floors)
+    if classification != base:
+        score = max(score, 35 if classification == "suspicious" else 70)
+    updated["classification"] = classification
+    updated["risk_score"] = score
+    updated["floors_applied"] = [floor for floor in floors if _VERDICT_ORDER[floor["minimum"]] > _VERDICT_ORDER[base]]
+    return updated
+
+
+def apply_analyst_verdict(result: dict[str, object], feedback: dict[str, object] | None) -> dict[str, object]:
+    """An analyst's label overrides the automatic verdict. The automatic
+    result is kept next to it so the decision stays auditable."""
+    if not feedback or feedback.get("label") not in ANALYST_LABELS:
+        return result
+    updated = dict(result)
+    classification = ANALYST_LABELS[str(feedback["label"])]
+    score = int(result.get("risk_score") or 0)
+    score = max(score, 70) if classification == "phishing" else min(score, 34)
+    updated["automatic"] = {
+        "classification": result.get("classification"),
+        "risk_score": result.get("risk_score"),
+        "probability": result.get("probability"),
+    }
+    updated["analyst"] = {
+        "label": feedback["label"],
+        "scope": feedback.get("scope"),
+        "note": feedback.get("note") or "",
+        "analyst": feedback.get("analyst") or "",
+        "created_at": feedback.get("created_at"),
+        "feedback_id": feedback.get("id"),
+    }
+    updated["classification"] = classification
+    updated["risk_score"] = score
+    return updated

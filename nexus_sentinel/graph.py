@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import hashlib
 import math
 import threading
@@ -357,7 +358,14 @@ class RelationshipGraph:
         }
 
     def campaigns(self) -> list[dict[str, object]]:
-        return list(self._data().campaigns)
+        """Campaigns with analyst labels, status and priority (highest first).
+        Labels change without new scans, so they are applied at read time."""
+        campaigns = [dict(item) for item in self._data().campaigns]
+        labels = self._analyst_labels([domain for item in campaigns for domain in item["domains"]])
+        for item in campaigns:
+            _add_intelligence(item, labels)
+        campaigns.sort(key=lambda item: (-int(item["priority"]), -int(item["size"]), str(item["id"])))
+        return campaigns
 
     def campaign(self, campaign_id: str) -> dict[str, object] | None:
         data = self._data()
@@ -375,9 +383,11 @@ class RelationshipGraph:
                     payload["a"], payload["b"] = first, second
                     links.append(payload)
         links.sort(key=lambda item: -float(item["score"]))
+        labels = self._analyst_labels(members)
+        summary = _add_intelligence(dict(summary), labels)
         return {
             **summary,
-            "members": [{"domain": domain, **info.get(domain, {})} for domain in members],
+            "members": [{"domain": domain, **info.get(domain, {}), "analyst_label": labels.get(domain)} for domain in members],
             "links": links[:200],
             "shared_values": self._shared_values(members),
             "timeline": self._campaign_timeline(members, info),
@@ -509,15 +519,26 @@ class RelationshipGraph:
     def overview(self) -> dict[str, object]:
         data = self._data()
         linked = [pair for pair in data.pairs.values() if pair.score >= LINK_THRESHOLD]
+        campaigns = self.campaigns()
         return {
-            "campaigns": len(data.campaigns),
-            "phishing_campaigns": sum(1 for item in data.campaigns if item["verdict"] == "phishing_campaign"),
+            "campaigns": len(campaigns),
+            "phishing_campaigns": sum(1 for item in campaigns if item["verdict"] in ("phishing_campaign", "confirmed_phishing_campaign")),
+            "confirmed_campaigns": sum(1 for item in campaigns if item["verdict"] == "confirmed_phishing_campaign"),
+            "active_campaigns": sum(1 for item in campaigns if item["status"] == "active"),
             "linked_domains": len({domain for key, pair in data.pairs.items() if pair.score >= LINK_THRESHOLD for domain in key}),
             "links": len(linked),
             "strong_links": sum(1 for pair in linked if pair.score >= 0.8),
         }
 
     # ----- helpers -------------------------------------------------------
+    def _analyst_labels(self, domains: list[str]) -> dict[str, str]:
+        from nexus_sentinel.feedback import FeedbackStore
+
+        try:
+            return FeedbackStore(self._store).labels_for_domains(sorted(set(domains)))
+        except Exception:  # older database without the feedback table
+            return {}
+
     def _domain_info(self, domains: list[str]) -> dict[str, dict[str, object]]:
         info: dict[str, dict[str, object]] = {}
         for chunk in _chunks(sorted(set(domains)), 500):
@@ -617,6 +638,58 @@ def _relationship_payload(other: str, pair: _Pair) -> dict[str, object]:
         "summary": ("Linked by " + ", ".join(summary_parts) + ".") if summary_parts else "Only shared provider infrastructure (weak).",
         "evidence": [item.to_dict() for item in evidence],
     }
+
+
+ACTIVE_DAYS = 14
+_VERDICT_PRIORITY = {"confirmed_phishing_campaign": 40, "phishing_campaign": 30, "suspicious_cluster": 15, "related_infrastructure": 0}
+
+
+def _campaign_status(last_seen: object, now: datetime | None = None) -> str:
+    try:
+        seen = datetime.fromisoformat(str(last_seen))
+    except ValueError:
+        return "unknown"
+    if seen.tzinfo is None:
+        seen = seen.replace(tzinfo=timezone.utc)
+    now = now or datetime.now(timezone.utc)
+    return "active" if (now - seen).days <= ACTIVE_DAYS else "dormant"
+
+
+def _add_intelligence(campaign: dict[str, object], labels: dict[str, str]) -> dict[str, object]:
+    """Analyst labels, active/dormant status and an explainable priority."""
+    members = list(campaign["domains"])
+    confirmed = sorted(domain for domain in members if labels.get(domain) == "phishing")
+    cleared = sorted(domain for domain in members if labels.get(domain) == "legitimate")
+    if confirmed:
+        campaign["verdict"] = "confirmed_phishing_campaign"
+        campaign["verdict_label"] = f"Confirmed phishing campaign ({len(confirmed)} member(s) confirmed by an analyst)"
+    status = _campaign_status(campaign.get("last_seen"))
+    reasons: list[dict[str, object]] = []
+
+    def add(points: float, reason: str) -> None:
+        if points > 0:
+            reasons.append({"points": int(round(points)), "reason": reason})
+
+    add(_VERDICT_PRIORITY.get(str(campaign["verdict"]), 0), str(campaign["verdict_label"]))
+    add(min(20.0, 6.0 * math.log2(max(int(campaign["size"]), 1))), f"{campaign['size']} linked domains")
+    add(20 if status == "active" else 0, f"Active: seen in the last {ACTIVE_DAYS} days")
+    add(10 * float(campaign.get("strongest_link") or 0), f"Strongest link {round(float(campaign.get('strongest_link') or 0) * 100)}%")
+    add(5 if campaign.get("brands") else 0, "Targets " + ", ".join(campaign.get("brands") or []) if campaign.get("brands") else "")
+    add(5 if int(campaign.get("max_risk") or 0) >= 90 else 0, "A member scored 90 or more")
+    priority = min(100, sum(int(item["points"]) for item in reasons))
+    if cleared and len(cleared) == len(members):
+        priority = 0
+        reasons = [{"points": 0, "reason": "Every member was marked legitimate by an analyst"}]
+    campaign.update(
+        {
+            "status": status,
+            "priority": priority,
+            "priority_reasons": reasons,
+            "analyst_confirmed": confirmed,
+            "analyst_cleared": cleared,
+        }
+    )
+    return campaign
 
 
 def _campaign_verdict(info: dict[str, dict[str, object]]) -> dict[str, str]:

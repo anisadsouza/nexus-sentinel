@@ -14,7 +14,7 @@ import sqlite3
 import threading
 from typing import Iterator
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
@@ -79,6 +79,23 @@ CREATE TABLE IF NOT EXISTS observations (
 CREATE INDEX IF NOT EXISTS idx_obs_kind_value ON observations(kind, value);
 CREATE INDEX IF NOT EXISTS idx_obs_domain ON observations(domain, observed_at);
 CREATE INDEX IF NOT EXISTS idx_obs_scan ON observations(scan_id);
+
+-- Analyst labels (schema v3). Only the latest active row per URL/domain counts.
+CREATE TABLE IF NOT EXISTS feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    url TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    scope TEXT NOT NULL,                  -- url | domain
+    label TEXT NOT NULL,                  -- phishing | legitimate
+    engine_classification TEXT,           -- automatic verdict when the label was given
+    engine_probability REAL,
+    analyst TEXT,
+    note TEXT,
+    active INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_feedback_url ON feedback(url, active);
+CREATE INDEX IF NOT EXISTS idx_feedback_domain ON feedback(domain, active);
 """
 
 
@@ -103,17 +120,19 @@ class Store:
                 self._migrate(int(row["version"]))
 
     def _migrate(self, from_version: int) -> None:
-        if from_version < 2:
-            # Backfill observations for scans saved before the graph existed.
-            self._conn.execute("BEGIN IMMEDIATE")
-            try:
+        # New tables come from the CREATE ... IF NOT EXISTS schema above; this
+        # only backfills data and records the new version.
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            if from_version < 2:
+                # Backfill observations for scans saved before the graph existed.
                 for scan in self._conn.execute("SELECT id, record_json FROM scans").fetchall():
                     self._insert_observations(self._conn, scan["id"], json.loads(scan["record_json"]))
-                self._conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
-            except BaseException:
-                self._conn.execute("ROLLBACK")
-                raise
-            self._conn.execute("COMMIT")
+            self._conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+        self._conn.execute("COMMIT")
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
