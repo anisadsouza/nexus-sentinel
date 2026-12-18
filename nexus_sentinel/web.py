@@ -499,8 +499,10 @@ class DashboardApp:
 
 def main() -> None:
     # The old JSON history (if any) is imported into SQLite on first run.
+    # NEXUS_SENTINEL_DB_PATH points at another database (e.g. a clean demo).
+    storage_path = Path(os.environ.get("NEXUS_SENTINEL_DB_PATH", "").strip() or DEFAULT_STORAGE_PATH)
     app = DashboardApp(
-        storage_path=DEFAULT_STORAGE_PATH,
+        storage_path=storage_path,
         live_fetcher=run_live_checks,
         legacy_json_path=LEGACY_HISTORY_PATH,
     )

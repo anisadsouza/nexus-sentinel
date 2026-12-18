@@ -195,6 +195,26 @@ python -m nexus_sentinel.web
 
 The dashboard runs on `http://127.0.0.1:9010` by default and will try the next available port through `9029` if needed. Results are stored in `data/nexus_sentinel.db` (SQLite). Any older `data/analysis_history.json` history is imported automatically on first run.
 
+### Demo walkthrough (about 5 minutes)
+
+1. Start it with the ML engine (first start trains the model, about a minute; later starts are instant):
+
+   ```bash
+   source .venv/bin/activate
+   pip install -r requirements-ml.txt     # once
+   python -m nexus_sentinel.web
+   ```
+
+   Open the address it prints (normally `http://127.0.0.1:9010`). Without `requirements-ml.txt` the dashboard still works, with rule scoring only.
+
+2. **Link Check:** use the *Safe example* and *High-risk example* buttons, or paste `https://paypa1-account-verify.top/signin.php`. Open "How the score was built" to see each piece of evidence. Under it, *Confirm phishing* / *Mark legitimate* records an analyst decision.
+3. **Batch:** upload `examples/demo_urls.csv` (real sites plus made-up phishing-style links). Keep **Quick scan** for the demo: live checks would contact the listed sites. Tick *Save results to ThreatLens history* to feed ThreatLens, Campaigns and reports. Watch progress, then filter and export CSV or JSONL.
+4. **ThreatLens:** trends, themes and repeated warning signs across saved scans.
+5. **Campaigns:** campaigns form only from saved live scans that share infrastructure. Use the domain lookup (for example `paypa1-account-verify.top`) for history and the *Investigation report* link (printable page or Markdown).
+6. **Feedback:** the decisions from step 2, agreement with the engine, retract, and the CSV export for retraining.
+
+For a clean demo that leaves your real history alone, use a separate database: `NEXUS_SENTINEL_DB_PATH=data/demo.db python -m nexus_sentinel.web` (`data/*.db` is gitignored).
+
 To analyze a single URL from the command line:
 
 ```bash
