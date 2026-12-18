@@ -104,6 +104,12 @@ class DashboardApp:
             return self._handle_jobs(environ, start_response, path, method)
         if (path.startswith("/api/reports/") or path.startswith("/reports/")) and method == "GET":
             return self._handle_report(environ, start_response, path)
+        if path == "/api/feeds" and method == "GET":
+            feeds = self._service.feeds
+            return self._json_response(start_response, 200, {"feeds": feeds.status(), "matches": feeds.scan_matches(limit=100)})
+        if path == "/api/feeds/refresh" and method == "POST":
+            started = self._service.feeds.refresh_in_background()
+            return self._json_response(start_response, 202 if started else 409, {"started": started, "feeds": self._service.feeds.status()})
         if path.startswith("/api/stix/") and method == "GET":
             return self._handle_stix(environ, start_response, path)
         if path == "/api/feedback" or path.startswith("/api/feedback/"):
@@ -542,6 +548,9 @@ def main() -> None:
         live_fetcher=run_live_checks,
         legacy_json_path=LEGACY_HISTORY_PATH,
     )
+    # Threat feeds refresh in the background (NEXUS_SENTINEL_FEEDS=off to disable).
+    if os.environ.get("NEXUS_SENTINEL_FEEDS", "on").strip().lower() not in ("off", "0", "false"):
+        app._service.feeds.start_scheduler()
     host, port = _pick_available_address(DEFAULT_HOST, DEFAULT_PORT)
     with make_server(host, port, app, server_class=_ThreadingWSGIServer) as server:
         print(f"Nexus Sentinel dashboard running on http://{host}:{port}")

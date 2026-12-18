@@ -14,7 +14,7 @@ import sqlite3
 import threading
 from typing import Iterator
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
@@ -103,6 +103,35 @@ CREATE TABLE IF NOT EXISTS stix_ids (
     key TEXT PRIMARY KEY,
     stix_id TEXT NOT NULL
 );
+
+-- Threat-intelligence feeds (schema v5). One row per (source, normalised URL).
+CREATE TABLE IF NOT EXISTS feed_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL,                 -- openphish | phishtank
+    url_norm TEXT NOT NULL,
+    url TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    first_seen TEXT NOT NULL,             -- first run that listed it
+    last_seen TEXT NOT NULL,              -- latest run that listed it
+    source_time TEXT,                     -- submission time reported by the feed
+    target TEXT,
+    active INTEGER NOT NULL DEFAULT 1,    -- listed in the latest successful run
+    UNIQUE(source, url_norm)
+);
+CREATE INDEX IF NOT EXISTS idx_feed_url ON feed_entries(url_norm);
+CREATE INDEX IF NOT EXISTS idx_feed_domain ON feed_entries(domain);
+CREATE TABLE IF NOT EXISTS feed_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT NOT NULL,
+    status TEXT NOT NULL,                 -- ok | failed
+    entries INTEGER NOT NULL DEFAULT 0,
+    added INTEGER NOT NULL DEFAULT 0,
+    skipped INTEGER NOT NULL DEFAULT 0,
+    error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_feed_runs ON feed_runs(source, id);
 """
 
 

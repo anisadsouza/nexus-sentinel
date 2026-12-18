@@ -14,6 +14,7 @@ from dataclasses import replace
 from nexus_sentinel import risk_engine
 from nexus_sentinel.detector import analyze_url_with_live_checks
 from nexus_sentinel.feedback import FeedbackStore
+from nexus_sentinel.feeds import FeedManager
 from nexus_sentinel.graph import RelationshipGraph
 from nexus_sentinel.store import Store
 
@@ -65,6 +66,7 @@ class AnalysisService:
         )
         self._graph = RelationshipGraph(self._store)
         self._feedback = FeedbackStore(self._store)
+        self.feeds = FeedManager(self._store)
 
     @property
     def store(self) -> Store:
@@ -325,6 +327,13 @@ class AnalysisService:
             if items:
                 floor = risk_engine.RELATIONSHIP_FLOOR if items[0]["rule"] == "linked_to_confirmed_phishing" else None
                 engine = risk_engine.add_evidence(engine, "relationships", items, floor=floor)
+        # Threat feeds are evidence, not a verdict: bounded weight, no floor.
+        try:
+            feed_items = self.feeds.evidence(record.url)
+        except Exception:  # a feed problem must never break an analysis
+            feed_items = []
+        if feed_items:
+            engine = risk_engine.add_evidence(engine, "threat_intel", feed_items)
         engine = risk_engine.apply_analyst_verdict(engine, self._feedback.lookup(record.url))
         if engine is record.risk_engine:
             return record

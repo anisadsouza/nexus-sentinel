@@ -93,6 +93,7 @@ GROUP_LABELS = {
     "infrastructure": "Infrastructure",
     "reputation": "Domain reputation",
     "relationships": "Links to known phishing",
+    "threat_intel": "Threat-intelligence feeds",
 }
 
 # Evidence added after the first verdict (batch 5).
