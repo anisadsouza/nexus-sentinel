@@ -13,7 +13,7 @@ Status key: **Existing** (was already there), **Improved** (existing feature rew
 | 3 | Infrastructure relationship graph, evidence-weighted and explainable campaigns, historical change tracking, Campaigns dashboard tab | Done |
 | 4 | Detection intelligence: fused explainable risk engine (rules + ML), recalibrated thresholds, domain-split validation/test, evaluation on newer samples and unseen domains, adversarial suite, domain reputation | Done |
 | 5 | Investigation reports, campaign intelligence improvements, analyst feedback | Done |
-| 6 | STIX 2.1 export, threat-intelligence feeds, alerts, authentication, deployment and final security testing | Planned |
+| 6 | STIX 2.1 export, threat-intelligence feeds, alerts, authentication, deployment and final security testing; UI polish (responsive/mobile QA, wording) last, as part of deployment prep | Planned |
 
 ## Core development
 

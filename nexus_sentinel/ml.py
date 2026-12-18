@@ -508,6 +508,7 @@ _MODEL_DIR = Path(__file__).resolve().parent.parent / "data" / "models"
 _RISK_THRESHOLDS = {"safe": 0.35, "phishing": 0.70}
 
 
+LEGIT_DEEP_LINKS_PATH = Path(__file__).resolve().parent.parent / "data" / "training" / "legit_deep_links.csv"
 _SUPPORTED_DATASET_SUFFIXES = {".xlsx", ".xls", ".csv"}
 
 
@@ -662,6 +663,11 @@ def _resolve_dataset_paths() -> list[Path]:
         candidates = [Path(part).expanduser() for part in env_path.split(os.pathsep) if part.strip()]
     else:
         candidates = [_DEFAULT_DATASET_PATH]
+        # Real legitimate deep links (scripts/download_eval_feeds.py --only
+        # wikipedia-train). The main dataset's legitimate URLs are mostly short,
+        # which taught the model that any digits or depth in a path mean phishing.
+        if LEGIT_DEEP_LINKS_PATH.exists():
+            candidates.append(LEGIT_DEEP_LINKS_PATH)
 
     resolved: list[Path] = []
     for candidate in candidates:

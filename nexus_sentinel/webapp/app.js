@@ -570,7 +570,7 @@ function renderResult(data) {
 
 function buildPlainSummary(classification, contentAnalysis, redirectAnalysis) {
   if (classification === "safe") {
-    return "This link looks okay based on the checks that were able to run.";
+    return "No strong warning signs were found, but no check is a guarantee. If it asks you to log in or pay, open the site yourself by typing its address.";
   }
   if (classification === "suspicious") {
     if (contentAnalysis?.login_form_detected || contentAnalysis?.password_field_detected) {

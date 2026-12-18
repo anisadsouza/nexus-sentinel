@@ -12,6 +12,7 @@ URLs are only downloaded as text for offline scoring; they are never visited.
 """
 import argparse
 import bz2
+import csv
 from collections import Counter
 import io
 import json
@@ -30,9 +31,10 @@ from nexus_sentinel.training import domain_of  # noqa: E402
 TLS = trusted_tls_context()
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--only", choices=["phishtank.csv", "openphish.txt", "tranco.csv", "wikipedia"])
+parser.add_argument("--only", choices=["phishtank.csv", "openphish.txt", "tranco.csv", "wikipedia", "wikipedia-train"])
 parser.add_argument("--wikipedia-batches", type=int, default=150, help="20 random articles per batch")
 parser.add_argument("--per-domain", type=int, default=2)
+parser.add_argument("--train-batches", type=int, default=80, help="wikipedia-train: 20 random articles per batch")
 args = parser.parse_args()
 
 OUT = Path(__file__).resolve().parent.parent / "data" / "external"
@@ -90,6 +92,22 @@ def wikipedia_links(batches: int, per_domain: int) -> list[str]:
         time.sleep(2.0)  # be polite to the public API
     return links
 
+
+if args.only == "wikipedia-train":
+    # A separate random sample used as legitimate TRAINING data. Every domain in
+    # the Wikipedia evaluation set is left out, so that set stays unseen.
+    eval_file = OUT / "wikipedia_links.txt"
+    if not eval_file.exists():
+        sys.exit("Download the evaluation set first (--only wikipedia), so its domains can be excluded.")
+    eval_domains = {domain_of(line.strip()) for line in eval_file.read_text(encoding="utf-8").splitlines() if line.strip()}
+    links = [url for url in wikipedia_links(args.train_batches, args.per_domain) if domain_of(url) not in eval_domains]
+    target = OUT.parent / "training" / "legit_deep_links.csv"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["URLs", "Labels"])
+        writer.writerows([url, 0] for url in links)
+    print(f"{target.name}: {len(links):,} legitimate training links ({len(eval_domains):,} evaluation domains excluded)")
 
 if args.only in (None, "wikipedia"):
     links = wikipedia_links(args.wikipedia_batches, args.per_domain)

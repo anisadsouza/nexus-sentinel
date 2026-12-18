@@ -166,6 +166,15 @@ def display_score(probability: float, suspicious: float, phishing: float) -> int
     return min(value, 34)
 
 
+# No automated check is ever certain, so the displayed score never claims
+# 0% or 100%. Verdict bands (35 / 70) are unaffected.
+SCORE_MIN, SCORE_MAX = 1, 99
+
+
+def shown_score(score: int) -> int:
+    return min(max(int(score), SCORE_MIN), SCORE_MAX)
+
+
 def legacy_classification(score: int) -> str:
     if score >= 70:
         return "phishing"
@@ -197,7 +206,7 @@ def assess(
             "engine": "rules_only",
             "engine_version": ENGINE_VERSION,
             "probability": None,
-            "risk_score": score,
+            "risk_score": shown_score(score),
             "classification": classification,
             "rule_score": rule_score,
             "components": [_rules_only_component(breakdown)],
@@ -287,7 +296,7 @@ def assess(
         "engine": "fused",
         "engine_version": ENGINE_VERSION,
         "probability": round(probability, 4),
-        "risk_score": score,
+        "risk_score": shown_score(score),
         "classification": floored,
         "rule_score": rule_score,
         "baseline_log_odds": round(baseline, 3),
@@ -401,7 +410,7 @@ def add_evidence(result: dict[str, object], group: str, items: list[dict[str, ob
     if classification != base:
         score = max(score, 35 if classification == "suspicious" else 70)
     updated["classification"] = classification
-    updated["risk_score"] = score
+    updated["risk_score"] = shown_score(score)
     updated["floors_applied"] = [floor for floor in floors if _VERDICT_ORDER[floor["minimum"]] > _VERDICT_ORDER[base]]
     return updated
 
@@ -429,5 +438,5 @@ def apply_analyst_verdict(result: dict[str, object], feedback: dict[str, object]
         "feedback_id": feedback.get("id"),
     }
     updated["classification"] = classification
-    updated["risk_score"] = score
+    updated["risk_score"] = shown_score(score)
     return updated

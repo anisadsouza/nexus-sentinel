@@ -413,6 +413,9 @@ def train_engine(dataset_paths: Sequence[Path], progress=print) -> tuple[dict[st
             "split": "registered-domain hash buckets: 60% train / 20% validation / 20% test (no shared domains)",
             "split_seed": SPLIT_SEED,
             "augmentation": "35% of legitimate training URLs copied onto a common (sometimes numbered) subdomain, a sign-in/account path, or a path with a numeric ID or date (train split only)",
+            "datasets": [path.name for path in dataset_paths],
+            "real_legitimate_deep_links": "when data/training/legit_deep_links.csv exists: legitimate links cited in random Wikipedia articles, "
+            "split by domain like every other row; domains in the Wikipedia evaluation set are excluded at download time",
             "model_selection": "average precision on validation",
             "fusion_and_thresholds": "fitted on validation; thresholds keep validation false-positive rate at "
             f"{int(TARGET_FPR['phishing'] * 100)}% (phishing) and {int(TARGET_FPR['suspicious'] * 100)}% (suspicious or worse)",
