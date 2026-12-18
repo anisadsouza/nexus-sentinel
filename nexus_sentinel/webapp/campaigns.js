@@ -560,15 +560,25 @@ async function loadFeedback() {
     if (!response.ok) {
       throw new Error(data.error || "Could not load feedback.");
     }
-    renderFeedback(data.feedback || [], data.summary || {});
+    renderFeedback(data.feedback || [], data.summary || {}, data.learning || {});
   } catch (error) {
     feedbackPanel.innerHTML = `<p class="error">${esc(error.message)}</p>`;
   }
 }
 
-function renderFeedback(items, summary) {
+function buildLearningNote(learning) {
+  if (!learning.active) {
+    return '<p class="plain-footnote">The checker isn\'t learning from these answers yet. Once there are enough (at least 30, with 10 of each kind), an administrator can run <code>scripts/learn_expert_weights.py</code>; the new settings are only used if they predict answers better than the current ones.</p>';
+  }
+  const changes = Object.entries(learning.changes || {});
+  return `<p class="plain-footnote">The checker has learned from <strong>${esc(learning.examples)}</strong> answers (updated ${esc(formatTimestamp(learning.created_at))}).${
+    changes.length ? ` It now gives different weight to: ${esc(changes.map(([rule]) => rule.replace(/_/g, " ")).join(", "))}.` : ""
+  }</p>`;
+}
+
+function renderFeedback(items, summary, learning = {}) {
   if (!items.length) {
-    feedbackPanel.innerHTML = `<p class="empty-hint">No answers yet. After checking a link, use “It's phishing” or “It's safe” under the result.</p>`;
+    feedbackPanel.innerHTML = `<p class="empty-hint">No answers yet. After checking a link, use “It's phishing” or “It's safe” under the result.</p>${buildLearningNote(learning)}`;
     return;
   }
   const metrics = [
@@ -583,6 +593,7 @@ function renderFeedback(items, summary) {
       ${metrics.map(([label, value]) => `<div class="batch-summary-card"><p class="fact-label">${esc(label)}</p><p class="batch-summary-value">${esc(Number(value).toLocaleString())}</p></div>`).join("")}
     </div>
     <p class="helper-copy">The checker agreed with people <strong>${esc(agreement)}</strong> of the time. This only counts links someone chose to review, so it isn't a full accuracy figure.</p>
+    ${buildLearningNote(learning)}
     <p class="plain-footnote"><a href="/api/feedback/export.csv">Download answers as a CSV file</a> (single-link answers only, for retraining the checker).</p>
     ${
       items.length
