@@ -10,9 +10,8 @@
   <body>
     <header class="topbar">
       <div class="topbar-inner">
-        <p class="topbar-label">NEXUS SENTINEL</p>
+        <p class="topbar-label">Nexus Sentinel</p>
         <div class="topbar-actions">
-          <span class="status-dot" aria-label="System online"></span>
           <button
             id="theme-toggle"
             type="button"
@@ -28,48 +27,19 @@
 
     <main class="layout">
       <section class="hero">
-        <p class="eyebrow">Phishing link analysis</p>
-        <h1>Check one link, review a whole CSV, or step back and read the bigger threat picture.</h1>
+        <h1>Is this link safe to open?</h1>
         <p class="lede">
-          Start with a single URL, switch to batch when you have a list, or open ThreatLens to see what saved phishing activity is showing over time.
+          Paste a link from an email, text message or chat. Nexus Sentinel looks for signs of phishing
+          (fake pages that try to steal passwords or payment details) and tells you why, in plain words.
         </p>
-        <div class="hero-summary-strip" aria-label="Core capabilities">
-          <span class="hero-summary-pill">Risk score first</span>
-          <span class="hero-summary-pill">Live page and redirect checks</span>
-          <span class="hero-summary-pill">Batch CSV triage</span>
-          <span class="hero-summary-pill">ThreatLens trends and groups</span>
-        </div>
-        <div class="hero-pillars" aria-label="Product highlights">
-          <article class="hero-pillar">
-            <p class="section-kicker">Link Check</p>
-            <p class="hero-pillar-value">Single-link risk scoring</p>
-            <p class="hero-pillar-copy">Fast verdicts with page, redirect, and model checks.</p>
-          </article>
-          <article class="hero-pillar">
-            <p class="section-kicker">Batch</p>
-            <p class="hero-pillar-value">Background CSV jobs with progress and export</p>
-            <p class="hero-pillar-copy">Live progress, cancel and resume, filter, sort, and full export.</p>
-          </article>
-          <article class="hero-pillar">
-            <p class="section-kicker">Model</p>
-            <p class="hero-pillar-value">SHAP-backed ML layer</p>
-            <p class="hero-pillar-copy">Rule scoring plus model reasoning and benchmark visibility.</p>
-          </article>
-          <article class="hero-pillar">
-            <p class="section-kicker">ThreatLens</p>
-            <p class="hero-pillar-value">Threat intelligence view</p>
-            <p class="hero-pillar-copy">Themes, groupings, trends, and recurring phishing signals.</p>
-          </article>
-        </div>
-        <p class="hero-footnote">Designed to keep the first answer simple, with deeper checks available only when you want them.</p>
       </section>
 
       <nav class="workspace-tabs" aria-label="Dashboard sections">
         <button type="button" class="workspace-tab is-active" data-panel-target="url-panel">
-          Link Check
+          Check a link
         </button>
         <button type="button" class="workspace-tab" data-panel-target="batch-panel">
-          Batch
+          Check a list
         </button>
         <button type="button" class="workspace-tab" data-panel-target="threatlens-panel">
           ThreatLens
@@ -78,7 +48,7 @@
           Campaigns
         </button>
         <button type="button" class="workspace-tab" data-panel-target="feedback-panel">
-          Feedback
+          Reviews
         </button>
         <button type="button" class="workspace-tab" data-panel-target="tips-panel">
           Tips
@@ -88,9 +58,7 @@
       <section id="url-panel" class="workspace-panel is-active">
         <div class="panel-head">
           <div>
-            <p class="section-kicker">Single URL</p>
-            <h2>Analyze a single link</h2>
-            <p class="panel-copy">The result appears just below with the main risk call, plain-language reasons, and a few deeper checks.</p>
+            <h2>Check a link</h2>
           </div>
         </div>
 
@@ -104,51 +72,41 @@
               autocomplete="off"
               required
             >
-            <button id="analyze-button" type="submit">Analyze</button>
+            <button id="analyze-button" type="submit">Check link</button>
           </div>
           <p id="form-message" class="form-message muted"></p>
           <div class="sample-row" aria-label="Example URLs">
+            <span class="sample-label">Try:</span>
             <button type="button" class="sample-button" data-sample-url="https://example.com">
-              Safe example
-            </button>
-            <button type="button" class="sample-button" data-sample-url="http://192.168.1.5/login">
-              IP-host example
+              a safe link
             </button>
             <button type="button" class="sample-button" data-sample-url="https://pay-update-secure-login.top/a/b/c/d/%2Freset?next=home">
-              High-risk example
+              a risky link
             </button>
             <button type="button" id="clear-url" class="sample-button sample-button-clear">
               Clear
             </button>
           </div>
           <p class="helper-copy">
-            Single-link scans stay private by default in this build.
+            Links you check here are not saved.
           </p>
         </form>
 
         <section id="result" class="result-panel" aria-live="polite">
-          <article class="empty-state-card">
-            <p class="section-kicker">Ready</p>
-            <h3 class="empty-state-title">No link checked yet</h3>
-            <p class="empty-state-copy">Paste a URL above to get a risk score, a plain-language verdict, and deeper checks only if you want them.</p>
-          </article>
+          <p class="empty-hint">Your result will appear here.</p>
         </section>
 
         <section id="model-report-panel" class="model-report-panel" aria-live="polite">
-          <article class="empty-state-card compact-empty-state">
-            <p class="section-kicker">AI Quality</p>
-            <p class="empty-state-copy">Loading AI summary...</p>
-          </article>
+
         </section>
       </section>
 
       <section id="batch-panel" class="workspace-panel" hidden>
         <div class="panel-head">
           <div>
-            <p class="section-kicker">Batch Upload</p>
-            <h2>Analyze a CSV of URLs</h2>
+            <h2>Check a list of links</h2>
             <p class="panel-copy">
-              Upload links from logs, reports, or email exports. Large files run as background jobs with live progress, so you can leave and come back.
+              Upload a CSV file with one link per row. Checking runs in the background, so you can leave this page and come back later.
             </p>
           </div>
         </div>
@@ -157,26 +115,26 @@
           <div class="batch-upload-actions">
             <input id="batch-file" type="file" accept=".csv,text/csv">
             <button id="batch-analyze-button" type="button" class="secondary">
-              Analyze CSV
+              Check file
             </button>
             <button id="batch-sample-button" type="button" class="secondary batch-sample-button">
-              Use sample CSV
+              Try a sample file
             </button>
           </div>
           <fieldset class="batch-mode-group">
-            <legend class="fact-label">Scan depth</legend>
+            <legend class="fact-label">How thorough?</legend>
             <label class="batch-mode-option">
               <input type="radio" name="batch-mode" value="quick" checked>
-              <span><strong>Quick scan</strong> · URL, impersonation and AI checks. Fast, suits very large lists.</span>
+              <span><strong>Quick</strong> · looks at each address only. Fast.</span>
             </label>
             <label class="batch-mode-option">
               <input type="radio" name="batch-mode" value="live">
-              <span><strong>Live checks</strong> · also visits each page and follows redirects. Much slower.</span>
+              <span><strong>Thorough</strong> · also opens each page and follows where it leads. Slower, more reliable.</span>
             </label>
           </fieldset>
           <label class="batch-mode-option">
             <input id="batch-save-history" type="checkbox">
-            <span>Save results to ThreatLens history</span>
+            <span>Save the results (needed for ThreatLens, Campaigns and reports)</span>
           </label>
           <p id="batch-limit-copy" class="helper-copy">
             Quick scan: up to 5,000 links. Live checks: up to 1,000 links. Recommended: about 1,000 links per batch. Duplicate links are removed automatically.
@@ -186,21 +144,16 @@
         </section>
 
         <section id="batch-results" class="batch-results-panel" aria-live="polite">
-          <article class="empty-state-card">
-            <p class="section-kicker">Batch</p>
-            <h3 class="empty-state-title">No CSV uploaded yet</h3>
-            <p class="empty-state-copy">Upload a file when you want to review many links at once. Results will appear here with filters, sorting, and export.</p>
-          </article>
+          <p class="empty-hint">Results will appear here, with filters and download options.</p>
         </section>
       </section>
 
       <section id="threatlens-panel" class="workspace-panel" hidden>
         <div class="panel-head">
           <div>
-            <p class="section-kicker">ThreatLens</p>
-            <h2>What saved results are saying together</h2>
+            <h2>ThreatLens: what your saved checks have in common</h2>
             <p class="panel-copy">
-              ThreatLens turns saved scans into simple themes, trends, and repeated threat patterns.
+              A summary of every saved result: how many were risky, which tricks keep coming up, and how that changes over time.
             </p>
           </div>
         </div>
@@ -216,16 +169,15 @@
       <section id="campaigns-panel" class="workspace-panel" hidden>
         <div class="panel-head">
           <div>
-            <p class="section-kicker">Campaigns</p>
-            <h2>Which domains share real infrastructure</h2>
+            <h2>Campaigns: phishing sites that seem to be run by the same people</h2>
             <p class="panel-copy">
-              Domains are linked only by weighted evidence such as the same certificate, tracking ID, form collector or landing site.
-              Every link shows why it exists. Shared hosting and CDNs count as very weak evidence.
+              We group websites when they share things that are hard to share by accident, such as the place stolen data is sent.
+              Each group says what they share. Only saved thorough checks are used.
             </p>
           </div>
         </div>
         <form id="domain-lookup-form" class="domain-lookup-form">
-          <label for="domain-lookup-input" class="fact-label">Domain history</label>
+          <label for="domain-lookup-input" class="fact-label">Look up one website's history</label>
           <div class="domain-lookup-row">
             <input id="domain-lookup-input" type="text" placeholder="example.com" autocomplete="off" />
             <button type="submit" class="secondary">Show history</button>
@@ -243,11 +195,10 @@
       <section id="feedback-panel" class="workspace-panel" hidden>
         <div class="panel-head">
           <div>
-            <p class="section-kicker">Analyst feedback</p>
-            <h2>Decisions that correct and teach the engine</h2>
+            <h2>Reviews: answers people have given</h2>
             <p class="panel-copy">
-              Every confirmed or corrected verdict is listed here. Labels override the automatic result on later scans,
-              show how often the engine was right in real use, and can be exported as a labelled dataset for retraining.
+              Every time someone marks a result as "It's phishing" or "It's safe", it is listed here.
+              These answers replace the automatic result and show how often the checker was right.
             </p>
           </div>
         </div>
@@ -262,7 +213,6 @@
       <section id="tips-panel" class="workspace-panel" hidden>
         <div class="panel-head">
           <div>
-            <p class="section-kicker">Tips and Suggestions</p>
             <h2>What to look for before trusting a link</h2>
           </div>
         </div>

@@ -490,31 +490,24 @@ if (feedbackTab) {
 function buildAnalystSection(data) {
   const engine = data.risk_engine || {};
   const domain = (data.extracted_features && data.extracted_features.registered_domain) || "";
-  const current = engine.analyst
-    ? `<p class="factor-impact">Current analyst verdict: <strong>${esc(engine.analyst.label)}</strong> (${esc(engine.analyst.scope)})${engine.analyst.note ? ` · ${esc(engine.analyst.note)}` : ""}</p>`
-    : '<p class="factor-impact">Confirm or correct this verdict. Your label overrides the automatic result on later scans, is shown in campaigns and reports, and can be exported to retrain the model.</p>';
   const reportLinks = data.saved_to_history && domain
-    ? `<div class="report-links"><a class="report-link" href="/reports/domain/${encodeURIComponent(domain)}" target="_blank" rel="noopener">Investigation report</a><a class="report-link" href="/api/reports/domain/${encodeURIComponent(domain)}?format=md">Markdown</a></div>`
-    : '<p class="content-note">Single-link checks stay private. Investigation reports cover domains saved through batch jobs (Campaigns → domain history).</p>';
+    ? `<p class="plain-footnote"><a href="/reports/domain/${encodeURIComponent(domain)}" target="_blank" rel="noopener">Open a printable report for ${esc(domain)}</a></p>`
+    : "";
   return `
-    <section class="result-card analyst-card" data-feedback-url="${esc(data.url)}" data-engine-classification="${esc((engine.automatic && engine.automatic.classification) || data.classification)}" data-engine-probability="${esc(engine.probability ?? "")}">
-      <div class="engine-head">
-        <div>
-          <p class="section-kicker">Analyst decision</p>
-          ${current}
-        </div>
-        ${reportLinks}
-      </div>
+    <section class="plain-section analyst-card" data-feedback-url="${esc(data.url)}" data-engine-classification="${esc((engine.automatic && engine.automatic.classification) || data.classification)}" data-engine-probability="${esc(engine.probability ?? "")}">
+      <h4>Do you know better?</h4>
+      <p>If you know this link is phishing or safe, tell us. Your answer replaces ours the next time this link is checked, and helps improve the checker.</p>
       <div class="analyst-form">
-        <select class="analyst-scope" aria-label="Apply to">
-          <option value="url">This URL only</option>
-          <option value="domain">Whole domain${domain ? ` (${esc(domain)})` : ""}</option>
+        <button type="button" class="secondary analyst-button" data-label="phishing">It's phishing</button>
+        <button type="button" class="secondary analyst-button" data-label="legitimate">It's safe</button>
+        <select class="analyst-scope" aria-label="Apply my answer to">
+          <option value="url">Just this link</option>
+          <option value="domain">The whole website${domain ? ` (${esc(domain)})` : ""}</option>
         </select>
-        <input class="analyst-note" type="text" maxlength="1000" placeholder="Note (optional): why?" aria-label="Note">
-        <button type="button" class="secondary analyst-button" data-label="phishing">Confirm phishing</button>
-        <button type="button" class="secondary analyst-button" data-label="legitimate">Mark legitimate</button>
+        <input class="analyst-note" type="text" maxlength="1000" placeholder="Why? (optional)" aria-label="Why? (optional)">
       </div>
       <p class="form-message muted analyst-message"></p>
+      ${reportLinks}
     </section>
   `;
 }
@@ -544,7 +537,7 @@ document.addEventListener("click", async (event) => {
     if (!response.ok) {
       throw new Error(payload.error || "Could not save the decision.");
     }
-    message.textContent = `Saved: ${payload.feedback.label} (${payload.feedback.scope}). It applies to the next scan of this ${payload.feedback.scope === "domain" ? "domain" : "URL"}.`;
+    message.textContent = `Thanks, saved. The next check of this ${payload.feedback.scope === "domain" ? "website" : "link"} will show your answer.`;
     message.className = "form-message success analyst-message";
   } catch (error) {
     message.textContent = error.message;

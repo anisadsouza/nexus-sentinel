@@ -439,133 +439,216 @@ function renderResult(data) {
   const redirectAnalysis = data.redirect_analysis || {};
   const mlAnalysis = data.ml_analysis || {};
   const verdictTone = verdictToneClass(data.classification);
-  const primaryReason = scoreBreakdown[0]?.title || scoreBreakdown[0]?.reason || "No major warning signs were triggered.";
   const plainSummary = buildPlainSummary(data.classification, contentAnalysis, redirectAnalysis);
+  const pageChecked = contentAnalysis.status === "fetched";
 
   result.innerHTML = `
-    <div class="result-priority-card ${verdictTone}">
-      <div class="result-priority-score">
-        <p class="section-kicker">Risk Percentage</p>
-        <p class="result-priority-value">${data.risk_score}%</p>
+    <div class="verdict ${verdictTone}">
+      <div class="verdict-main">
+        <h3 class="verdict-title">${humanVerdictTitle(data.classification)}</h3>
+        <p class="verdict-advice">${plainSummary}</p>
+        <p class="verdict-meta">${esc(data.url)}<br>Checked ${formatTimestamp(data.analyzed_at)} · ${pageChecked ? "we also opened the page" : "we looked at the address only"}</p>
       </div>
-      <div class="result-priority-copy">
-        <p class="result-priority-title">${humanVerdictTitle(data.classification)}</p>
-        <p class="result-priority-subtitle">${plainSummary}</p>
-        <p class="result-priority-meta">${esc(data.url)} · ${formatTimestamp(data.analyzed_at)}</p>
-        <div class="result-highlight-row">
-          <span class="meta-pill result-highlight-pill">${primaryReason}</span>
-          <span class="meta-pill result-highlight-pill">${contentAnalysis.status === "fetched" ? "Page checked" : "Page not checked"}</span>
-          <span class="meta-pill result-highlight-pill">${redirectAnalysis.status === "fetched" ? "Destination checked" : "Destination not checked"}</span>
-          <span class="meta-pill result-highlight-pill">${mlAnalysis.status === "available" ? "AI ready" : "AI unavailable"}</span>
-        </div>
+      <div class="verdict-score">
+        <p class="verdict-score-value">${esc(data.risk_score)}<span>/100</span></p>
+        <p class="verdict-score-label">risk score</p>
       </div>
+      ${buildScoreScale(data.risk_score)}
     </div>
 
-    <div class="result-grid">
-      <section class="result-card">
-        <p class="section-kicker">Why it was flagged</p>
-        <div class="factor-list">${buildRiskRows(scoreBreakdown)}</div>
-      </section>
+    ${buildScoreExplanation(data.risk_engine, scoreBreakdown)}
 
-      <section class="result-card">
-        <p class="section-kicker">What to do next</p>
-        <div class="info-list">${buildTips(data, features)}</div>
-      </section>
-    </div>
+    <section class="plain-section">
+      <h4>What you should do</h4>
+      <ul class="plain-list">${buildTips(data, features)}</ul>
+    </section>
 
-    ${buildRiskEngineSection(data.risk_engine)}
     ${typeof buildAnalystSection === "function" ? buildAnalystSection(data) : ""}
 
-    <div class="result-grid result-grid-secondary">
-      <section class="result-card">
-        <p class="section-kicker">Good signs</p>
-        <div class="factor-list">${buildGoodSignalRows(features)}</div>
-      </section>
-      <section class="result-card">
-        <p class="section-kicker">Quick view</p>
-        <div class="fact-grid">${buildQuickViewRows(features, contentAnalysis, redirectAnalysis, mlAnalysis)}</div>
-      </section>
-    </div>
+    <details class="tech-details">
+      <summary>Technical details <span>for security teams</span></summary>
+      <div class="tech-details-body">
+        ${buildRiskEngineSection(data.risk_engine)}
 
-    <div class="details-stack">
-      <details class="advanced-details">
-        <summary>Page signs</summary>
-        <div class="advanced-section-content">
-          <div class="content-status-row">
-            <span class="risk-pill ${contentAnalysis.status === "fetched" ? "status-safe" : "status-suspicious"}">
-              ${sentenceCase(contentAnalysis.status || "unknown")}
-            </span>
+        <div class="result-grid result-grid-secondary">
+          <section class="result-card">
+            <p class="section-kicker">Basic checks passed</p>
+            <div class="factor-list">${buildGoodSignalRows(features)}</div>
+          </section>
+          <section class="result-card">
+            <p class="section-kicker">Rule findings</p>
+            <div class="factor-list">${buildRiskRows(scoreBreakdown)}</div>
+          </section>
+        </div>
+
+        <details class="advanced-details">
+          <summary>The page</summary>
+          <div class="advanced-section-content">
             <p class="content-note">${esc(contentAnalysis.notes || "No page details available.")}</p>
+            <div class="fact-grid">${buildContentRows(contentAnalysis)}</div>
           </div>
-          <div class="fact-grid">${buildContentRows(contentAnalysis)}</div>
-        </div>
-      </details>
+        </details>
 
-      <details class="advanced-details">
-        <summary>Destination</summary>
-        <div class="advanced-section-content">
-          <div class="content-status-row">
-            <span class="risk-pill ${redirectAnalysis.status === "fetched" ? "status-safe" : "status-suspicious"}">
-              ${sentenceCase(redirectAnalysis.status || "unknown")}
-            </span>
+        <details class="advanced-details">
+          <summary>Where the link leads (redirects)</summary>
+          <div class="advanced-section-content">
             <p class="content-note">${esc(redirectAnalysis.notes || "No redirect details available.")}</p>
+            <div class="fact-grid">${buildRedirectRows(redirectAnalysis)}</div>
           </div>
-          <div class="fact-grid">${buildRedirectRows(redirectAnalysis)}</div>
-        </div>
-      </details>
+        </details>
 
-      <details class="advanced-details">
-        <summary>Website intelligence</summary>
-        <div class="advanced-section-content">
-          ${buildWebsiteIntelSection(contentAnalysis)}
-        </div>
-      </details>
+        <details class="advanced-details">
+          <summary>Forms, scripts and trackers on the page</summary>
+          <div class="advanced-section-content">${buildWebsiteIntelSection(contentAnalysis)}</div>
+        </details>
 
-      <details class="advanced-details">
-        <summary>Infrastructure</summary>
-        <div class="advanced-section-content">
-          ${buildInfrastructureSection(data.infrastructure || {})}
-        </div>
-      </details>
+        <details class="advanced-details">
+          <summary>Hosting, certificate and domain age</summary>
+          <div class="advanced-section-content">${buildInfrastructureSection(data.infrastructure || {})}</div>
+        </details>
 
-      <details class="advanced-details">
-        <summary>Related infrastructure</summary>
-        <div class="advanced-section-content">
-          ${typeof buildRelationshipSection === "function" ? buildRelationshipSection(data.relationships) : ""}
-        </div>
-      </details>
+        <details class="advanced-details">
+          <summary>Related sites</summary>
+          <div class="advanced-section-content">
+            ${typeof buildRelationshipSection === "function" ? buildRelationshipSection(data.relationships) : ""}
+          </div>
+        </details>
 
-      <details class="advanced-details">
-        <summary>Extra check</summary>
-        <div class="advanced-section-content">
-          <div class="ml-summary">${buildCompactMlSummary(mlAnalysis, data.classification, data.risk_score)}</div>
-        </div>
-      </details>
-
-      <details class="advanced-details result-advanced-details">
-        <summary>Technical details</summary>
-        <div class="result-grid result-grid-secondary result-advanced-grid advanced-section-content">
-          <section class="result-card">
-            <p class="section-kicker">Link details</p>
+        <details class="advanced-details">
+          <summary>Link details and model output</summary>
+          <div class="advanced-section-content">
             <div class="fact-grid">${buildFactRows(features)}</div>
-          </section>
-          <section class="result-card">
-            <p class="section-kicker">Full AI breakdown</p>
             <div class="ml-summary">${buildMlSummary(mlAnalysis, data.classification, data.risk_score)}</div>
-          </section>
-        </div>
-      </details>
-    </div>
+          </div>
+        </details>
 
-    <div class="result-actions">
-      <button id="download-single-report" type="button" class="secondary">Download result JSON</button>
-    </div>
+        <div class="result-actions">
+          <button id="download-single-report" type="button" class="secondary">Download full result (JSON)</button>
+        </div>
+      </div>
+    </details>
   `;
 
   const downloadButton = document.getElementById("download-single-report");
   if (downloadButton) {
     downloadButton.addEventListener("click", downloadSingleResult);
   }
+}
+
+// Safe / caution / danger scale with a marker at the score.
+function buildScoreScale(score) {
+  const value = Math.max(0, Math.min(Number(score) || 0, 100));
+  return `
+    <div class="score-scale" aria-hidden="true">
+      <div class="score-scale-bar">
+        <span class="zone zone-safe"></span><span class="zone zone-caution"></span><span class="zone zone-danger"></span>
+        <span class="score-marker" style="left:${value}%"></span>
+      </div>
+      <div class="score-scale-labels"><span>Looks safe · 0–34</span><span>Be careful · 35–69</span><span>Likely phishing · 70–100</span></div>
+    </div>
+  `;
+}
+
+const PLAIN_GROUP_NAMES = {
+  url_model: "The web address",
+  impersonation: "Pretending to be a known brand",
+  link_format: "How the link is written",
+  content: "What is on the page",
+  redirect: "Where the link sends you",
+  infrastructure: "The website's age and setup",
+  reputation: "How well known the site is",
+  relationships: "Connections to known phishing sites",
+};
+
+function clueStrength(value, scale) {
+  const size = Math.abs(Number(value) || 0) / scale;
+  if (size >= 1.2) return { level: 3, word: "strong" };
+  if (size >= 0.4) return { level: 2, word: "moderate" };
+  return { level: 1, word: "slight" };
+}
+
+function buildClueRow(clue) {
+  const bars = [1, 2, 3].map((n) => `<i class="${n <= clue.strength.level ? "on" : ""}"></i>`).join("");
+  return `
+    <li class="clue ${clue.direction}">
+      <span class="clue-strength" title="${esc(clue.strength.word)} effect">${bars}</span>
+      <div>
+        <p class="clue-title">${esc(clue.title)}</p>
+        ${clue.detail ? `<p class="clue-detail">${esc(clue.detail)}</p>` : ""}
+      </div>
+      <span class="clue-word">${esc(clue.strength.word)}</span>
+    </li>
+  `;
+}
+
+// Plain-language "How we got this score": every clue that moved the score,
+// largest first, without log-odds or model jargon.
+function buildScoreExplanation(engine, scoreBreakdown) {
+  const raised = [];
+  const lowered = [];
+  if (engine && engine.engine === "fused") {
+    for (const component of engine.components || []) {
+      const group = PLAIN_GROUP_NAMES[component.group] || component.label;
+      const items = component.items || [];
+      if (component.group === "url_model") {
+        // Model contributions: only the parts pushing the same way as the total make sense in words.
+        const total = Number(component.log_odds) || 0;
+        if (total >= 0.2) {
+          const top = items.filter((item) => Number(item.log_odds) > 0).slice(0, 3);
+          raised.push({
+            title: "The web address has patterns common in phishing links",
+            detail: top.map((item) => item.label).join(", "),
+            value: total,
+            direction: "raises",
+          });
+        } else if (total <= -0.2) {
+          lowered.push({ title: "The web address looks like a normal website address", detail: "", value: total, direction: "lowers" });
+        }
+        continue;
+      }
+      for (const item of items) {
+        const value = Number(item.log_odds) || 0;
+        if (Math.abs(value) < 0.05) continue;
+        const clue = { title: item.label, detail: item.reason || group, value, direction: value > 0 ? "raises" : "lowers" };
+        (value > 0 ? raised : lowered).push(clue);
+      }
+    }
+    raised.sort((a, b) => b.value - a.value);
+    lowered.sort((a, b) => a.value - b.value);
+    const scale = 1;
+    raised.forEach((clue) => (clue.strength = clueStrength(clue.value, scale)));
+    lowered.forEach((clue) => (clue.strength = clueStrength(clue.value, scale)));
+  } else {
+    for (const item of scoreBreakdown) {
+      const points = Number(item.points) || 0;
+      raised.push({ title: item.title || item.reason, detail: item.reason, value: points, direction: "raises", strength: clueStrength(points, 10) });
+    }
+  }
+
+  const floors = (engine && engine.floors_applied) || [];
+  const analyst = engine && engine.analyst;
+  return `
+    <section class="plain-section explain">
+      <h4>How we got this score</h4>
+      <p class="plain-intro">
+        Every link starts in the middle. Each clue we find pushes the score up (more risky) or down (less risky);
+        stronger clues push harder. Under 35 counts as safe, 70 and over as likely phishing.
+      </p>
+      ${analyst ? `<p class="explain-note">A reviewer marked this ${analyst.scope === "domain" ? "website" : "link"} as <strong>${esc(analyst.label)}</strong>${analyst.note ? ` (“${esc(analyst.note)}”)` : ""}, so their decision is shown instead of ours. Our own check said ${esc(humanVerdictTitle(engine.automatic?.classification).toLowerCase())} (${esc(engine.automatic?.risk_score ?? "?")}/100).</p>` : ""}
+      <div class="clue-columns">
+        <div>
+          <p class="clue-heading">Made it more risky</p>
+          ${raised.length ? `<ul class="clue-list">${raised.slice(0, 6).map(buildClueRow).join("")}</ul>` : '<p class="clue-empty">Nothing worrying found.</p>'}
+        </div>
+        <div>
+          <p class="clue-heading">Made it less risky</p>
+          ${lowered.length ? `<ul class="clue-list">${lowered.slice(0, 6).map(buildClueRow).join("")}</ul>` : '<p class="clue-empty">No reassuring signs found.</p>'}
+        </div>
+      </div>
+      ${floors.map((floor) => `<p class="explain-note">Always treated as at least “${esc(humanVerdictTitle(floor.minimum).toLowerCase())}”: ${esc(floor.reason)}</p>`).join("")}
+      <p class="plain-footnote">No check is perfect. A low score means we found no strong warning signs, not that the link is guaranteed to be safe.</p>
+    </section>
+  `;
 }
 
 function buildPlainSummary(classification, contentAnalysis, redirectAnalysis) {
@@ -729,12 +812,7 @@ async function loadModelReport() {
     return;
   }
 
-  modelReportPanel.innerHTML = buildEmptyStateCard(
-    "AI Quality",
-    "",
-    "Loading AI summary...",
-    true
-  );
+  modelReportPanel.innerHTML = "";
 
   try {
     const response = await fetch("/api/model-report");
@@ -744,15 +822,9 @@ async function loadModelReport() {
       throw new Error(data.error || "Unable to load model summary.");
     }
 
-    modelReportPanel.innerHTML = buildModelReportPanel(data.model_report || {});
+    modelReportPanel.innerHTML = buildAccuracyNote(data.model_report || {});
   } catch (error) {
-    modelReportPanel.innerHTML = `
-      <div class="model-report-card">
-        <p class="section-kicker">AI Quality</p>
-        <h3 class="model-report-title">AI summary unavailable</h3>
-        <p class="factor-impact">${esc(error.message)}</p>
-      </div>
-    `;
+    modelReportPanel.innerHTML = `<p class="plain-footnote">Accuracy figures are unavailable right now (${esc(error.message)}).</p>`;
   }
 }
 
@@ -1153,12 +1225,12 @@ function buildThreatLensPills(items) {
 
 function setAnalyzeButtonState(isLoading) {
   analyzeButton.disabled = isLoading;
-  analyzeButton.textContent = isLoading ? "Analyzing..." : "Analyze";
+  analyzeButton.textContent = isLoading ? "Checking…" : "Check link";
 }
 
 function setBatchButtonState(isLoading) {
   batchAnalyzeButton.disabled = isLoading;
-  batchAnalyzeButton.textContent = isLoading ? "Job running…" : "Analyze CSV";
+  batchAnalyzeButton.textContent = isLoading ? "Checking…" : "Check file";
 }
 
 function prepareUrl(rawValue) {
@@ -1369,6 +1441,32 @@ function buildCompactMlSummary(mlAnalysis, ruleClassification, ruleRiskScore) {
         `
         : `<p class="factor-impact">${esc(mlAnalysis.notes || "No standout model signals were returned.")}</p>`
     }
+  `;
+}
+
+// Plain "How accurate is this?" note; the full technical report is folded away.
+function buildAccuracyNote(report) {
+  const evaluation = report.evaluation || {};
+  const recall = Number(evaluation.recall);
+  const falseAlarms = Number(evaluation.false_positive_rate);
+  const known = Number.isFinite(recall) && Number.isFinite(falseAlarms);
+  const inTen = (value) => Math.max(0, Math.min(10, Math.round(value * 10)));
+  const inHundred = (value) => Math.max(0, Math.round(value * 100));
+  return `
+    <section class="plain-section accuracy">
+      <h4>How accurate is this?</h4>
+      ${
+        known
+          ? `<p>In our tests on websites the checker had never seen, it caught about <strong>${inTen(recall)} in 10</strong> phishing links,
+             and wrongly warned about roughly <strong>${inHundred(falseAlarms)} in 100</strong> safe links.
+             Opening the page (live check) usually makes the answer more reliable.</p>`
+          : "<p>The learned model isn't loaded, so only the basic rule checks are running. Results are less reliable.</p>"
+      }
+      <details class="tech-details">
+        <summary>Full accuracy report <span>for security teams</span></summary>
+        <div class="tech-details-body">${buildModelReportPanel(report)}</div>
+      </details>
+    </section>
   `;
 }
 
@@ -1832,39 +1930,27 @@ function buildTips(data, features) {
   const tips = [];
 
   if (data.classification === "safe") {
-    tips.push("No strong warning signs were found in the checks that could be completed.");
+    tips.push("You can probably open it, but still don't trust a page just because the link looked fine.");
+    tips.push("If it asks you to log in or pay, go to the company's site yourself by typing its address.");
   } else if (data.classification === "suspicious") {
-    tips.push("This link has several warning signs. Treat it carefully before clicking or entering information.");
+    tips.push("Don't log in, pay or download anything from this link.");
+    tips.push("If the message claims to be from a company you use, open their website or app yourself instead.");
+    tips.push("Not sure? Ask the sender through a different channel, such as a phone call.");
   } else {
-    tips.push("This link looks high-risk and could be a phishing page. Avoid entering passwords or payment details.");
-  }
-
-  if (data.content_analysis?.status === "fetched" || data.redirect_analysis?.status === "fetched") {
-    tips.push("This result includes live page or redirect checks, not just the link text.");
+    tips.push("Don't open it, and don't enter passwords, card details or personal information.");
+    tips.push("If you already entered a password, change it now and turn on two-step sign-in.");
+    tips.push("Report the message to your IT or security team, or to the company being imitated.");
   }
 
   if (features.uses_https === false) {
-    tips.push("Lack of HTTPS is a warning sign because information can be exposed more easily.");
+    tips.push("The connection isn't encrypted (no HTTPS), so anything you type could be read by others.");
   }
 
   if (data.content_analysis?.brand_impersonation_clues_detected) {
-    tips.push("The page mentions a known brand but the website name does not match, which is a common phishing trick.");
+    tips.push("The page mentions a well-known brand, but the address doesn't belong to that brand.");
   }
 
-  if (data.redirect_analysis?.downgrade_to_http_detected) {
-    tips.push("The link dropped from HTTPS to HTTP during redirecting, which weakens protection in transit.");
-  }
-
-  return tips
-    .map(
-      (tip) => `
-        <div class="info-row">
-          <span class="factor-icon factor-warn">i</span>
-          <span class="factor-text">${tip}</span>
-        </div>
-      `
-    )
-    .join("");
+  return tips.map((tip) => `<li>${esc(tip)}</li>`).join("");
 }
 
 function buildFeatureVectorRows(featureVector) {
@@ -2384,7 +2470,7 @@ function humanBatchFilter(filterValue) {
     return "Likely phishing";
   }
   if (filterValue === "suspicious") {
-    return "Use caution";
+    return "Be careful";
   }
   if (filterValue === "safe") {
     return "Looks safe";
@@ -2504,7 +2590,7 @@ function humanVerdictTitle(classification) {
     return "Looks safe";
   }
   if (classification === "suspicious") {
-    return "Use caution";
+    return "Be careful";
   }
   return "Likely phishing";
 }

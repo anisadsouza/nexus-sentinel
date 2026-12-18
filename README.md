@@ -123,18 +123,20 @@ Results on the untouched test split (unseen domains) and newer samples (`scripts
 
 | | Old rule score | Fused engine |
 | --- | --- | --- |
-| Test split: phishing flagged | 11.7% | 77.9% |
-| Test split: legitimate flagged | 0.0% | 5.7% |
-| PhishTank 2026 phishing on unseen domains, flagged | 0.7% | 80.1% |
-| OpenPhish current feed, flagged | 2.0% | 90.9% |
-| Popular legitimate homepages (rank > 100k), flagged | 0.0% | 3.9% |
-| Real deep links cited on Wikipedia (articles, PDFs, archives), flagged | 1.1% | 23.8% |
-| Real sign-in and account pages, flagged | 0 / 101 | 3 / 101 |
+| Test split: phishing flagged | 11.7% | 75.4% |
+| Test split: legitimate flagged | 0.0% | 6.0% |
+| PhishTank 2026 phishing on unseen domains, flagged | 0.7% | 76.4% |
+| OpenPhish current feed, flagged | 2.0% | 89.2% |
+| Popular legitimate homepages (rank > 100k), flagged | 0.0% | 4.3% |
+| Real deep links cited on Wikipedia (articles, PDFs, archives), flagged | 1.1% | 8.5% |
+| Real sign-in and account pages, flagged | 0 / 101 | 1 / 101 |
 | Adversarial suite (`nexus_sentinel/adversarial.py`) | not measured | 88 / 88 cases pass |
 
 "Flagged" means suspicious or phishing.
 
-**Known weakness (top open item):** the training dataset's legitimate URLs rarely have digits or several levels in the path (8% vs 36% of phishing URLs have a digit in the path). The URL model therefore treats ordinary deep links, such as news articles, PDFs and numbered product pages, as risky: about 1 in 4 real links cited on Wikipedia is flagged. The fix is a real-world legitimate training source with deep URLs, kept domain-separate from the evaluation sets; it is planned next.
+**Real legitimate deep links in training.** The main dataset's legitimate URLs are mostly short (8% have a digit in the path, against 36% of phishing URLs), so the model first learned that any depth or number in a path means phishing: 24% of real links cited on Wikipedia were flagged. Training now also uses about 5,000 links cited in other random Wikipedia articles (`python scripts/download_eval_feeds.py --only wikipedia-train`, saved to `data/training/legit_deep_links.csv`), split by domain like every other row. No domain is shared with the Wikipedia evaluation set. This cut Wikipedia false alarms to 8.5% and real sign-in pages to 1 of 101. The cost is a few points of recall on new phishing (PhishTank 2026: 80% → 76%). The test split now also contains these realistic links, so its numbers are not directly comparable with earlier runs. Without the file, training uses the main dataset only.
+
+Displayed scores are kept between 1% and 99%: no automated check is ever certain, so a safe result never claims 0% risk.
 
 Without the optional ML dependencies the engine falls back to the rule score and its 35/70 thresholds.
 
@@ -175,7 +177,7 @@ Remaining work:
 - final public testing
 - model hardening with broader datasets
 - threshold tuning and benchmark refreshes
-- false-positive reduction (deep legitimate links with numbers in the path are over-flagged; see Detection Approach)
+- false-positive reduction (about 8.5% of ordinary deep links are still flagged; see Detection Approach)
 - responsive and mobile QA
 - final naming and wording polish
 
@@ -226,7 +228,8 @@ Optional ML dependencies are listed in `requirements-ml.txt`. With them installe
 ```bash
 pip install -r requirements-ml.txt
 python scripts/train_risk_engine.py          # domain-split train / validation / test
-python scripts/download_eval_feeds.py        # optional: PhishTank, OpenPhish, Tranco (data/external/)
+python scripts/download_eval_feeds.py        # optional: PhishTank, OpenPhish, Tranco, Wikipedia evaluation links (data/external/)
+python scripts/download_eval_feeds.py --only wikipedia-train   # optional: real legitimate deep links for training (run after the line above)
 python scripts/evaluate_detection.py         # newer samples, real sign-in pages, adversarial suite
 ```
 
