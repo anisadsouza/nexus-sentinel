@@ -291,12 +291,17 @@ def train_engine(dataset_paths: Sequence[Path], progress=print) -> tuple[dict[st
     # URL in the dataset is labelled phishing; they would teach a shortcut.
     shortener_rows = [row for row in rows if domain_of(row[0]) in URL_SHORTENERS]
     rows = [row for row in rows if domain_of(row[0]) not in URL_SHORTENERS]
+    # Rows on a brand's own domains (google.com redirects, forms.office.com ...)
+    # would teach the model to distrust the brand's real sign-in pages. Those
+    # URLs are judged by reputation and live checks instead.
+    official_rows = [row for row in rows if reputation_inputs(row[0])["official_brand"]]
+    rows = [row for row in rows if not reputation_inputs(row[0])["official_brand"]]
     splits: dict[str, list[tuple[str, int]]] = {"train": [], "validation": [], "test": []}
     for url, label in rows:
         splits[split_of(url)].append((url, label))
     augmented = augment_legitimate(splits["train"]) if augmentation_enabled() else []
     splits["train"] += augmented
-    progress(f"excluded {len(shortener_rows)} shortener URLs; added {len(augmented)} augmented legitimate URLs to train")
+    progress(f"excluded {len(shortener_rows)} shortener and {len(official_rows)} official-brand-domain URLs; added {len(augmented)} augmented legitimate URLs to train")
     progress(f"rows={len(rows)} " + " ".join(f"{name}={len(items)}" for name, items in splits.items()))
 
     data = {}
@@ -391,6 +396,7 @@ def train_engine(dataset_paths: Sequence[Path], progress=print) -> tuple[dict[st
             "test": "untouched until the final report, scored with the runtime code path",
         },
         "excluded_shortener_urls": len(shortener_rows),
+        "excluded_official_brand_urls": len(official_rows),
         "augmented_training_urls": len(augmented),
         "split_sizes": {name: {"samples": len(d["urls"]), "phishing": int(d["labels"].sum()), "domains": len(d["domains"])} for name, d in data.items()},
         "fusion": {

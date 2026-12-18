@@ -33,6 +33,7 @@ class AnalysisRecord:
     similar_group_id: str
     similar_group_size: int
     infrastructure: dict[str, object] = field(default_factory=dict)
+    risk_engine: dict[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -295,6 +296,7 @@ class AnalysisService:
             similar_group_id=similar_group_id,
             similar_group_size=similar_group_size,
             infrastructure=detection.infrastructure,
+            risk_engine=detection.risk_engine,
         )
 
 
@@ -383,6 +385,7 @@ def _record_from_dict(item: dict[str, object]) -> AnalysisRecord:
         ),
         similar_group_size=int(item.get("similar_group_size", 1)),
         infrastructure=dict(item.get("infrastructure") or {}),
+        risk_engine=dict(item.get("risk_engine") or {}),
     )
 
 
