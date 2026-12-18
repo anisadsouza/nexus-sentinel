@@ -554,6 +554,7 @@ const PLAIN_GROUP_NAMES = {
   infrastructure: "The website's age and setup",
   reputation: "How well known the site is",
   relationships: "Connections to known phishing sites",
+  threat_intel: "Public phishing lists",
 };
 
 function clueStrength(value, scale) {
