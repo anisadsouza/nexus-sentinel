@@ -88,12 +88,24 @@ def augmentation_enabled() -> bool:
     return os.environ.get("NEXUS_SENTINEL_AUGMENT", "1").strip() != "0"
 
 
-def augment_legitimate(train_rows: Sequence[tuple[str, int]], share: float = 0.25) -> list[tuple[str, int]]:
-    """Counter the dataset's sampling bias (legitimate URLs are almost all
-    ``www.`` content pages): add copies of legitimate *training* URLs on a
-    common benign subdomain or with an account/sign-in path. Validation and
-    test are never augmented, so reported metrics stay honest."""
+AUGMENT_DIGIT_SUBDOMAINS = ("www2", "app2", "eu1", "us2", "shop1", "news24", "cdn1", "m2")
+AUGMENT_ID_PATHS = (
+    "/products/{n}", "/p/{n}", "/item/{n}", "/article/{slug}-{n}", "/news/{y}/{m}/{d}/{slug}",
+    "/{y}/{m}/{slug}/", "/questions/{n}/{slug}", "/issues/{n}", "/story/{n}", "/en/{slug}-{n}.html",
+    "/catalog/{slug}/{n}", "/event/{n}", "/a/{n}/{slug}",
+)
+
+
+def augment_legitimate(train_rows: Sequence[tuple[str, int]], share: float = 0.35) -> list[tuple[str, int]]:
+    """Counter the dataset's sampling bias. Legitimate URLs in the dataset are
+    almost all ``www.`` content pages with no numbers (8% have a digit in the
+    path, phishing 36%), while real legitimate links often have subdomains,
+    sign-in pages and numeric IDs. Copies of legitimate *training* URLs get
+    one of: a common subdomain (sometimes numbered), an account/sign-in path,
+    or a path with a numeric ID or date. Validation and test are never
+    augmented, so reported metrics stay honest."""
     import random
+    import re
 
     rng = random.Random(SPLIT_SEED)
     legit = [url for url, label in train_rows if label == 0]
@@ -102,10 +114,21 @@ def augment_legitimate(train_rows: Sequence[tuple[str, int]], share: float = 0.2
         scheme, _, rest = url.partition("://")
         host, _, path = rest.partition("/")
         host = host[4:] if host.startswith("www.") else host
-        if rng.random() < 0.5:
-            extra.append((f"{scheme}://{rng.choice(AUGMENT_SUBDOMAINS)}.{host}/{path}", 0))
-        else:
+        words = [word for word in re.findall(r"[a-z]{3,}", path.lower()) if word not in ("html", "php", "htm")] or ["page"]
+        choice = rng.random()
+        if choice < 0.3:
+            label = rng.choice(AUGMENT_DIGIT_SUBDOMAINS) if rng.random() < 0.25 else rng.choice(AUGMENT_SUBDOMAINS)
+            extra.append((f"{scheme}://{label}.{host}/{path}", 0))
+        elif choice < 0.55:
             extra.append((f"{scheme}://{rng.choice(('www.', ''))}{host}{rng.choice(AUGMENT_PATHS)}", 0))
+        else:
+            template = rng.choice(AUGMENT_ID_PATHS)
+            new_path = template.format(
+                n=rng.randrange(10, 10**rng.choice((3, 5, 7, 9))),
+                slug="-".join(rng.sample(words, min(len(words), rng.choice((1, 2, 3))))),
+                y=rng.choice(range(2012, 2027)), m=f"{rng.randrange(1, 13):02d}", d=f"{rng.randrange(1, 29):02d}",
+            )
+            extra.append((f"{scheme}://{rng.choice(('www.', ''))}{host}{new_path}", 0))
     return extra
 
 
@@ -389,7 +412,7 @@ def train_engine(dataset_paths: Sequence[Path], progress=print) -> tuple[dict[st
         "protocol": {
             "split": "registered-domain hash buckets: 60% train / 20% validation / 20% test (no shared domains)",
             "split_seed": SPLIT_SEED,
-            "augmentation": "25% of legitimate training URLs copied onto a common benign subdomain or a sign-in/account path (train split only)",
+            "augmentation": "35% of legitimate training URLs copied onto a common (sometimes numbered) subdomain, a sign-in/account path, or a path with a numeric ID or date (train split only)",
             "model_selection": "average precision on validation",
             "fusion_and_thresholds": "fitted on validation; thresholds keep validation false-positive rate at "
             f"{int(TARGET_FPR['phishing'] * 100)}% (phishing) and {int(TARGET_FPR['suspicious'] * 100)}% (suspicious or worse)",

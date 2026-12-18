@@ -21,8 +21,9 @@ Submit one URL and Nexus Sentinel returns:
 
 Upload a CSV of URLs and it runs as a background job, so large lists are handled reliably:
 
-- **Quick scan** (URL, impersonation and ML checks): up to 100,000 unique URLs per job, roughly 300+ URLs per second
-- **Live checks** (also visits each page and follows redirects): up to 2,000 URLs per job
+- **Quick scan** (URL, impersonation and ML checks): up to 5,000 unique URLs per job (about 1,000 recommended), roughly 500 URLs per second
+- **Live checks** (also visits each page and follows redirects): up to 1,000 URLs per job
+- Limits are configurable (`NEXUS_SENTINEL_JOB_QUICK_MAX`, `NEXUS_SENTINEL_JOB_LIVE_MAX`, `NEXUS_SENTINEL_JOB_RECOMMENDED`). The job system was tested with 100,000 URLs (crash, resume and cancel), but batch size is not the focus: detection quality is.
 - live progress with processing rate and estimated time remaining
 - cancel at any time; results processed before cancelling are kept
 - jobs interrupted by a restart resume automatically

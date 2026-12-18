@@ -36,16 +36,22 @@ def _env_int(name: str, default: int) -> int:
 
 @dataclass(frozen=True)
 class JobLimits:
-    quick_max_urls: int = 100_000
-    live_max_urls: int = 2_000
+    """Per-job limits. Defaults suit investigations (1,000 links recommended,
+    5,000 normal maximum); the job system itself has been tested at 100,000
+    links and can be raised with the environment variables below."""
+
+    quick_max_urls: int = 5_000
+    live_max_urls: int = 1_000
+    recommended_urls: int = 1_000
     workers: int = 8
     chunk_size: int = 50
 
     @classmethod
     def from_env(cls) -> "JobLimits":
         return cls(
-            quick_max_urls=_env_int("NEXUS_SENTINEL_JOB_QUICK_MAX", 100_000),
-            live_max_urls=_env_int("NEXUS_SENTINEL_JOB_LIVE_MAX", 2_000),
+            quick_max_urls=_env_int("NEXUS_SENTINEL_JOB_QUICK_MAX", 5_000),
+            live_max_urls=_env_int("NEXUS_SENTINEL_JOB_LIVE_MAX", 1_000),
+            recommended_urls=_env_int("NEXUS_SENTINEL_JOB_RECOMMENDED", 1_000),
             workers=_env_int("NEXUS_SENTINEL_JOB_WORKERS", 8),
             chunk_size=_env_int("NEXUS_SENTINEL_JOB_CHUNK", 50),
         )

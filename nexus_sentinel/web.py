@@ -326,6 +326,7 @@ class DashboardApp:
         return {
             "quick_max_urls": limits.quick_max_urls,
             "live_max_urls": limits.live_max_urls,
+            "recommended_urls": limits.recommended_urls,
             "live_available": self._service.has_live_fetcher,
             "sync_max_urls": SYNC_BATCH_LIMIT,
         }
