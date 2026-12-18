@@ -54,12 +54,15 @@ async function loadCampaigns() {
 }
 
 function renderCampaignList(campaigns, overview) {
+  if (!campaigns.length) {
+    campaignsPanel.innerHTML = `<p class="empty-hint">No groups found yet. Groups appear after you check a list with “Thorough” and “Save the results” ticked, and some of the sites turn out to share the same setup.</p><div id="campaign-detail"></div>`;
+    return;
+  }
   const metrics = [
-    ["Campaigns", overview.campaigns || 0],
-    ["Phishing campaigns", overview.phishing_campaigns || 0],
-    ["Active", overview.active_campaigns || 0],
-    ["Linked domains", overview.linked_domains || 0],
-    ["Strong links", overview.strong_links || 0],
+    ["Groups found", overview.campaigns || 0],
+    ["Phishing groups", overview.phishing_campaigns || 0],
+    ["Active in the last 14 days", overview.active_campaigns || 0],
+    ["Websites in groups", overview.linked_domains || 0],
   ];
   const cards = campaigns.length
     ? campaigns
@@ -68,13 +71,12 @@ function renderCampaignList(campaigns, overview) {
             <button type="button" class="campaign-card" data-campaign-id="${esc(campaign.id)}">
               <div class="campaign-card-head">
                 <span class="risk-pill ${campaignToneClass(campaign.verdict)}">${esc(campaignVerdictShort(campaign.verdict))}</span>
-                <span class="meta-pill">Priority ${esc(campaign.priority ?? 0)}</span>
+                <span class="meta-pill">Urgency ${esc(campaign.priority ?? 0)}/100</span>
                 <span class="meta-pill campaign-status-${esc(campaign.status || "unknown")}">${esc(sentenceCase(campaign.status || "unknown"))}</span>
-                <span class="meta-pill">${esc(campaign.size)} domains</span>
-                <span class="meta-pill">max risk ${esc(campaign.max_risk)}</span>
+                <span class="meta-pill">${esc(campaign.size)} websites</span>
               </div>
               <p class="factor-title">${esc(campaign.domains.slice(0, 3).join(", "))}${campaign.domains.length > 3 ? ` +${campaign.domains.length - 3}` : ""}</p>
-              <p class="factor-impact">Linked by ${esc((campaign.linking_evidence || []).map((item) => item.label.toLowerCase()).join(", ") || "shared infrastructure")}</p>
+              <p class="factor-impact">They share: ${esc((campaign.linking_evidence || []).map((item) => item.label.toLowerCase()).join(", ") || "shared infrastructure")}</p>
               <p class="factor-impact">${esc(formatTimestamp(campaign.first_seen))} → ${esc(formatTimestamp(campaign.last_seen))}${campaign.brands && campaign.brands.length ? ` · targets ${esc(campaign.brands.join(", "))}` : ""}</p>
             </button>
           `
@@ -90,7 +92,7 @@ function renderCampaignList(campaigns, overview) {
     <div class="batch-summary-cards">
       ${metrics.map(([label, value]) => `<div class="batch-summary-card"><p class="fact-label">${esc(label)}</p><p class="batch-summary-value">${esc(Number(value).toLocaleString())}</p></div>`).join("")}
     </div>
-    <p class="helper-copy">${esc("Campaigns group domains by shared infrastructure evidence. Shared hosting or CDN infrastructure is treated as very weak evidence, and no single DNS, TLS or page signal proves malicious intent.")}</p>
+    <p class="helper-copy">Sharing a cheap web host means little; sharing the place stolen data is sent means a lot. Each group lists what its websites share. Open one to see why.</p>
     <div class="campaign-list">${cards}</div>
     <div id="campaign-detail"></div>
   `;
@@ -565,32 +567,36 @@ async function loadFeedback() {
 }
 
 function renderFeedback(items, summary) {
+  if (!items.length) {
+    feedbackPanel.innerHTML = `<p class="empty-hint">No answers yet. After checking a link, use “It's phishing” or “It's safe” under the result.</p>`;
+    return;
+  }
   const metrics = [
-    ["Decisions", summary.total || 0],
-    ["Engine confirmed", summary.engine_confirmed || 0],
-    ["False positives", summary.false_positives || 0],
-    ["Missed phishing", summary.false_negatives || 0],
+    ["Answers", summary.total || 0],
+    ["Checker was right", summary.engine_confirmed || 0],
+    ["Checker warned about a safe link", summary.false_positives || 0],
+    ["Checker missed phishing", summary.false_negatives || 0],
   ];
   const agreement = summary.agreement_rate === null || summary.agreement_rate === undefined ? "n/a" : `${Math.round(summary.agreement_rate * 1000) / 10}%`;
   feedbackPanel.innerHTML = `
     <div class="batch-summary-cards">
       ${metrics.map(([label, value]) => `<div class="batch-summary-card"><p class="fact-label">${esc(label)}</p><p class="batch-summary-value">${esc(Number(value).toLocaleString())}</p></div>`).join("")}
     </div>
-    <p class="helper-copy">Agreement with the automatic verdict: <strong>${esc(agreement)}</strong>. ${esc(summary.note || "")}</p>
-    <div class="report-links"><a class="report-link" href="/api/feedback/export.csv">Export labels for retraining (CSV)</a><span class="content-note">Only URL-level decisions are exported; whole-domain decisions are not training rows.</span></div>
+    <p class="helper-copy">The checker agreed with people <strong>${esc(agreement)}</strong> of the time. This only counts links someone chose to review, so it isn't a full accuracy figure.</p>
+    <p class="plain-footnote"><a href="/api/feedback/export.csv">Download answers as a CSV file</a> (single-link answers only, for retraining the checker).</p>
     ${
       items.length
         ? `<div class="batch-table-wrap"><table class="batch-table">
-            <thead><tr><th>When</th><th>URL / domain</th><th>Label</th><th>Engine said</th><th>Note</th><th></th></tr></thead>
+            <thead><tr><th>When</th><th>Link or website</th><th>Answer</th><th>Checker said</th><th>Note</th><th></th></tr></thead>
             <tbody>${items
               .map(
                 (item) => `<tr>
                   <td>${esc(formatTimestamp(item.created_at))}</td>
-                  <td>${esc(item.scope === "domain" ? `${item.domain} (whole domain)` : item.url)}</td>
-                  <td><span class="risk-pill ${item.label === "phishing" ? "status-phishing" : "status-safe"}">${esc(sentenceCase(item.label))}</span></td>
-                  <td>${esc(sentenceCase(item.engine_classification || "unknown"))}</td>
+                  <td>${esc(item.scope === "domain" ? `${item.domain} (whole website)` : item.url)}</td>
+                  <td><span class="risk-pill ${item.label === "phishing" ? "status-phishing" : "status-safe"}">${item.label === "phishing" ? "Phishing" : "Safe"}</span></td>
+                  <td>${esc(item.engine_classification ? humanVerdictTitle(item.engine_classification) : "Unknown")}</td>
                   <td>${esc(item.note || "")}</td>
-                  <td><button type="button" class="secondary retract-button" data-feedback-id="${esc(item.id)}">Retract</button></td>
+                  <td><button type="button" class="secondary retract-button" data-feedback-id="${esc(item.id)}">Undo</button></td>
                 </tr>`
               )
               .join("")}</tbody></table></div>`

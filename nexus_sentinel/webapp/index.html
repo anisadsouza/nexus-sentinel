@@ -137,7 +137,7 @@
             <span>Save the results (needed for ThreatLens, Campaigns and reports)</span>
           </label>
           <p id="batch-limit-copy" class="helper-copy">
-            Quick scan: up to 5,000 links. Live checks: up to 1,000 links. Recommended: about 1,000 links per batch. Duplicate links are removed automatically.
+            Up to 5,000 links with Quick, or 1,000 with Thorough. Recommended: about 1,000 links per batch. Repeated links are checked once.
           </p>
           <p id="batch-message" class="form-message muted"></p>
           <div id="batch-jobs" class="batch-jobs"></div>
@@ -217,51 +217,14 @@
           </div>
         </div>
 
-        <div class="tips-layout">
-          <article class="tips-card">
-            <div class="tips-list">
-              <div class="tip-row">
-                <span class="tip-icon">!</span>
-                <div>
-                  <p class="tip-title">Check the full domain</p>
-                  <p class="tip-copy">Brand words in the path or subdomain can be misleading. The real hostname matters most.</p>
-                </div>
-              </div>
-              <div class="tip-row">
-                <span class="tip-icon">i</span>
-                <div>
-                  <p class="tip-title">Urgency is a common lure</p>
-                  <p class="tip-copy">Reset now, verify now, payment failed, and account locked are common pressure tactics.</p>
-                </div>
-              </div>
-              <div class="tip-row">
-                <span class="tip-icon">✓</span>
-                <div>
-                  <p class="tip-title">Verify separately</p>
-                  <p class="tip-copy">If a link feels off, visit the official site directly instead of trusting the message.</p>
-                </div>
-              </div>
-            </div>
-          </article>
-
-          <article class="examples-card">
-            <p class="section-kicker">Examples</p>
-            <div class="example-list">
-              <div class="example-item">
-                <p class="example-url">https://example.com</p>
-                <p class="example-copy">A normal HTTPS example for a low-risk check.</p>
-              </div>
-              <div class="example-item">
-                <p class="example-url">http://192.168.1.5/login</p>
-                <p class="example-copy">An IP-based hostname that helps demonstrate why raw numeric hosts can look suspicious.</p>
-              </div>
-              <div class="example-item">
-                <p class="example-url">https://pay-update-secure-login.top/a/b/c/d/%2Freset?next=home</p>
-                <p class="example-copy">A higher-risk example with unusual wording, path depth, and a risky ending.</p>
-              </div>
-            </div>
-          </article>
-        </div>
+        <ol class="tips-plain">
+          <li><strong>Read the website name carefully.</strong> In <code>paypal.com.account-check.top</code> the real website is <code>account-check.top</code>, not PayPal. Look at the part just before the first single “/”.</li>
+          <li><strong>Watch for look-alike letters.</strong> <code>paypa1.com</code> (number one) and <code>rnicrosoft.com</code> (r + n) are fakes.</li>
+          <li><strong>Be suspicious of pressure.</strong> “Your account will be closed”, “payment failed”, “verify within 24 hours” are classic tricks to make you hurry.</li>
+          <li><strong>Don't log in from a link.</strong> Open the app or type the company's address yourself, then check your account there.</li>
+          <li><strong>The padlock doesn't mean safe.</strong> Phishing sites use HTTPS too. It only means the connection is private, not that the site is honest.</li>
+          <li><strong>If you already entered a password,</strong> change it straight away, everywhere you reused it, and turn on two-step sign-in.</li>
+        </ol>
       </section>
     </main>
 

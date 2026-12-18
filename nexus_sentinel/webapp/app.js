@@ -68,13 +68,9 @@ form.addEventListener("submit", async (event) => {
   }
 
   urlInput.value = preparedUrl.url;
-  formMessage.textContent = "Analysis in progress.";
+  formMessage.textContent = "";
   formMessage.className = "form-message muted";
-  result.innerHTML = buildEmptyStateCard(
-    "Scanning",
-    "Checking this link now",
-    "Running the main score, page check, destination check, and AI layer."
-  );
+  result.innerHTML = '<p class="empty-hint">Checking this link. Opening the page can take a few seconds…</p>';
   setAnalyzeButtonState(true);
 
   try {
@@ -89,7 +85,7 @@ form.addEventListener("submit", async (event) => {
 
     renderResult(data);
     loadThreatLens();
-    formMessage.textContent = "Analysis complete.";
+    formMessage.textContent = "";
     formMessage.className = "form-message success";
   } catch (error) {
     formMessage.textContent = error.message;
@@ -351,7 +347,7 @@ async function loadRecentJobs() {
     const limitCopy = document.getElementById("batch-limit-copy");
     if (limitCopy && limits.quick_max_urls) {
       const recommended = limits.recommended_urls ? ` Recommended: about ${Number(limits.recommended_urls).toLocaleString()} links per batch.` : "";
-      limitCopy.textContent = `Quick scan: up to ${Number(limits.quick_max_urls).toLocaleString()} links (URL, impersonation and AI checks). Live checks: up to ${Number(limits.live_max_urls).toLocaleString()} links (also visits each page, so it is much slower).${recommended} Duplicate links are removed automatically.`;
+      limitCopy.textContent = `Up to ${Number(limits.quick_max_urls).toLocaleString()} links with Quick, or ${Number(limits.live_max_urls).toLocaleString()} with Thorough.${recommended} Repeated links are checked once.`;
     }
     const jobs = Array.isArray(data.jobs) ? data.jobs : [];
     if (!jobs.length) {
@@ -447,7 +443,7 @@ function renderResult(data) {
       <div class="verdict-main">
         <h3 class="verdict-title">${humanVerdictTitle(data.classification)}</h3>
         <p class="verdict-advice">${plainSummary}</p>
-        <p class="verdict-meta">${esc(data.url)}<br>Checked ${formatTimestamp(data.analyzed_at)} · ${pageChecked ? "we also opened the page" : "we looked at the address only"}</p>
+        <p class="verdict-meta"><span class="verdict-url">${esc(data.url)}</span><br>Checked ${formatTimestamp(data.analyzed_at)} · ${pageChecked ? "we also opened the page" : "we looked at the address only"}</p>
       </div>
       <div class="verdict-score">
         <p class="verdict-score-value">${esc(data.risk_score)}<span>/100</span></p>
@@ -544,7 +540,7 @@ function buildScoreScale(score) {
         <span class="zone zone-safe"></span><span class="zone zone-caution"></span><span class="zone zone-danger"></span>
         <span class="score-marker" style="left:${value}%"></span>
       </div>
-      <div class="score-scale-labels"><span>Looks safe · 0–34</span><span>Be careful · 35–69</span><span>Likely phishing · 70–100</span></div>
+      <div class="score-scale-labels"><span>Safe<b> · 0–34</b></span><span>Be careful<b> · 35–69</b></span><span>Phishing<b> · 70–100</b></span></div>
     </div>
   `;
 }
@@ -646,7 +642,6 @@ function buildScoreExplanation(engine, scoreBreakdown) {
         </div>
       </div>
       ${floors.map((floor) => `<p class="explain-note">Always treated as at least “${esc(humanVerdictTitle(floor.minimum).toLowerCase())}”: ${esc(floor.reason)}</p>`).join("")}
-      <p class="plain-footnote">No check is perfect. A low score means we found no strong warning signs, not that the link is guaranteed to be safe.</p>
     </section>
   `;
 }
@@ -722,7 +717,7 @@ function renderBatchWorkspace() {
         <select id="batch-filter">
           <option value="all">All results</option>
           <option value="phishing">Likely phishing</option>
-          <option value="suspicious">Use caution</option>
+          <option value="suspicious">Be careful</option>
           <option value="safe">Looks safe</option>
           ${isJob ? '<option value="failed">Could not analyze</option>' : ""}
         </select>
@@ -863,6 +858,9 @@ async function loadThreatLens() {
 
 function buildThreatLensPanel(summary) {
   const overview = summary.overview || {};
+  if (!Number(overview.total_scans)) {
+    return `<p class="empty-hint">Nothing saved yet. Check a list of links with “Save the results” ticked, and ThreatLens will show what they have in common here.</p>`;
+  }
   const classifications = summary.classification_breakdown || {};
   const topTheme = firstThreatLensLabel(summary.top_themes, "No theme yet");
   const topCategory = firstThreatLensLabel(summary.top_categories, "No category yet");
@@ -2413,7 +2411,7 @@ function buildBatchSummaryCards(summary) {
   const items = [
     ["Total links", summary.total_urls || 0],
     ["Likely phishing", summary.phishing || 0],
-    ["Use caution", summary.suspicious || 0],
+    ["Be careful", summary.suspicious || 0],
     ["Looks safe", summary.safe || 0],
     ...(summary.failed ? [["Could not analyze", summary.failed]] : []),
     ...(notProcessed ? [[job.status === "cancelled" ? "Not analyzed (cancelled)" : "Not analyzed yet", notProcessed]] : []),
@@ -2441,15 +2439,14 @@ function buildBatchInsights(allResults) {
     (best, item) => (item.risk_score > best.risk_score ? item : best),
     results[0]
   );
-  const averageModelRisk =
-    results.reduce((total, item) => total + getModelProbability(item.ml_analysis), 0) /
-    results.length;
+  const averageScore =
+    results.reduce((total, item) => total + (Number(item.risk_score) || 0), 0) / results.length;
   const topReason = topRepeatedRuleReason(results);
 
   const insights = [
     ["Highest risk", `${highestRisk.risk_score}/100`, highestRisk.url],
-    ["Average AI risk", `${averageModelRisk.toFixed(1)}%`, "Across the visible rows"],
-    ["Most repeated clue", topReason, "Across the visible rows"],
+    ["Average risk score", `${Math.round(averageScore)}/100`, "Across the rows shown"],
+    ["Most common warning sign", topReason, "Across the rows shown"],
   ];
 
   return insights
