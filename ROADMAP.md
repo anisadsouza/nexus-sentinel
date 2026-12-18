@@ -8,7 +8,8 @@ Status key: **Existing** (was already there), **Improved** (existing feature rew
 | ----- | ----- | ------ |
 | 1 | Domain intelligence and brand impersonation, SSRF-safe live fetching, web security hardening (XSS, CSP, CSRF, DNS rebinding, body limits, threaded server) | Done |
 | 2 | SQLite storage and reliable large-batch background jobs (chunked, resumable, cancellable, streamed exports); 25× faster scoring | Done |
-| 2b | DNS/TLS/RDAP infrastructure collection, website intelligence (forms, static JS, DOM fingerprint, tracking IDs) | Planned |
+| 2 (verification) | Browser click-through of the job UI (headless Chrome), 100k crash/resume/cancel tests, memory reduction (22 KB → 1.3 KB per history record), atomic history writes, rule-threshold evaluation | Done |
+| 2b | DNS/TLS/RDAP infrastructure collection, website intelligence (forms, static JS, DOM fingerprint, tracking IDs, favicon) | Done |
 | 3 | Infrastructure relationship graph, evidence-based campaigns, historical change tracking | Planned |
 | 4 | Explainable risk engine, investigation reports, STIX 2.1 export, threat-intel feeds | Planned |
 | 5 | Analyst feedback, cases, prioritisation, authentication and roles, audit log, monitoring and alerts, batch jobs | Planned |
@@ -20,7 +21,7 @@ Status key: **Existing** (was already there), **Improved** (existing feature rew
 | # | Feature | Status | Notes |
 | - | ------- | ------ | ----- |
 | 1 | Infrastructure relationship graph | Planned | Batch 3. Server IP and TLS certificate fingerprint are already captured per fetch (batch 1). |
-| 2 | Advanced website and DOM analysis | Planned | Batch 2. |
+| 2 | Advanced website and DOM analysis | Done | `page_intel.py`: form destinations (off-site collectors, mailto), card/identity fields, static JavaScript analysis (Telegram/Discord exfiltration, keyloggers, script-based password capture, packers/obfuscation, anti-inspection), tracking IDs (GA, GTM, Facebook pixel, Yandex, Telegram bot IDs), DOM template SimHash, favicon hash. Secrets in evidence are redacted. |
 | 3 | Brand impersonation and visual similarity | In progress | Homoglyph, lookalike-character, typosquatting, combosquatting, TLD-swap, brand-in-subdomain/path and free-hosting abuse detection are done (`domain_intel.py`). Visual (screenshot) similarity requires a headless browser and is not implemented; DOM/template similarity is planned instead. |
 | 4 | Campaign tracking and evolution | Planned | Batch 3. |
 | 5 | Explainable investigation and risk-scoring engine | In progress | Every rule now carries a category (url, impersonation, content, redirect). Fused engine is batch 4. |
@@ -38,8 +39,8 @@ Status key: **Existing** (was already there), **Improved** (existing feature rew
 | - | ------- | ------ | ----- |
 | 13 | Authentication and role-based access control | Planned | Batch 5. |
 | 14 | Audit logs | Planned | Batch 5. |
-| 15 | Historical infrastructure tracking | Planned | Batch 3. |
-| 16 | Performance and scalability benchmarking | In progress | First measurements: quick-mode jobs run at ~300–380 URLs/s (20,001 URLs in 60 s end to end), CSV export of 20k rows streams in 0.2 s. A formal benchmark script is batch 7. |
+| 15 | Historical infrastructure tracking | In progress | Every saved scan now stores DNS, IPs, providers, TLS fingerprint/issuer/age and domain registration (RDAP) in SQLite. Change detection over time is batch 3. |
+| 16 | Performance and scalability benchmarking | In progress | Quick-mode jobs run at ~350 URLs/s (100,000 URLs in about 5 minutes, including a crash and resume). CSV export of 20k rows streams in 0.2 s. Live inspection takes about 1.5–5 s per URL (DNS and RDAP run in parallel with the fetch). A formal benchmark script is batch 7. |
 | 17 | Automated and security testing | In progress | SSRF, redirect validation, credential stripping, security headers, Host-header, CSRF and job reliability tests (failure isolation, cancellation, resume after restart, limits, CSV formula-injection) added. `python -m unittest` now discovers the suite (53 tests). |
 | 18 | Deployment and documentation | Planned | Batch 7. |
 
@@ -57,5 +58,7 @@ Status key: **Existing** (was already there), **Improved** (existing feature rew
 - **Fixed in batch 1:** the live fetcher followed redirects to internal addresses (SSRF); page titles and URLs were rendered unescaped in the dashboard (stored XSS).
 - **Batch 6:** decision thresholds are tuned on the test set (leakage); page features are always `False` during training but used at inference (train/serve skew); the random split lets the same domain appear in both train and test; the README says RandomForest but the saved model is GradientBoosting.
 - **Fixed in batch 2:** large uploads no longer run inside one HTTP request. They are background jobs (quick mode up to 100,000 URLs, live mode up to 2,000), and the synchronous endpoint is back to 100. Every prediction started a thread pool (`n_jobs=-1`) and rebuilt the SHAP explainer, which made concurrent scoring about 25× slower. Similar-group counting scanned the whole history for each URL (quadratic) and now uses a running counter.
-- **Still open:** saved history is also kept in memory for ThreatLens. Saving very large jobs (tens of thousands of rows) into history raises memory use. Moving ThreatLens aggregation into SQL queries is planned. Private jobs (the default) are not affected.
-- **Batch 4:** the rule-score thresholds need recalibration. For example, `login…secure-update….top/verify` scores 34, just under "suspicious". Lookalike and homoglyph domains were raised to reach "suspicious" on their own in batch 2.
+- **Fixed (batch 2 verification):** history held ~22 KB per record in memory (≈2.2 GB for 100k). It now keeps a slim ~1.3 KB view, with full evidence in SQLite. Measured with 100k saved results: 5.8 s cold load, 1.55 s ThreatLens summary, 367 MB peak for the whole process. Job progress and history rows now commit in one transaction. A SIGKILL at 40% of a 100k job resumed to exactly 100,000 rows with no loss or duplication. Cancelling a 100k job stops in about 160 ms.
+- **Fixed (batch 2b):** this Python build has no CA certificates, so every HTTPS site looked "certificate invalid". The fetcher now finds a trust store (certifi or the OS bundle), and reports "unknown" rather than "failed" if none exists.
+- **Measured, fix in batch 4:** on URL-only data (domain-split held-out half, `scripts/evaluate_rule_thresholds.py`) the rule score at the current thresholds has precision 1.00 but recall 0.09, so most phishing URLs in quick-mode jobs are labelled safe. Lowering the threshold to 13 would give precision 0.96 and recall 0.52 on URL-only data. It is deliberately not changed, because live page evidence would push legitimate login pages over a low threshold. Batch 4 will combine the rule evidence with the ML model (F1 ≈ 0.89 on this task) and calibrate it with the same protocol.
+- Lookalike and homoglyph domains were raised to reach "suspicious" on their own in batch 2.

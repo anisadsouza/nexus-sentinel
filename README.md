@@ -64,6 +64,20 @@ The rule engine scores URL and page signals such as:
 - redirect behavior
 - live page risk indicators
 
+### Infrastructure and Website Intelligence
+
+Live analysis also collects:
+
+- DNS records (A/AAAA, CNAME, name servers, mail servers, SPF) using a built-in DNS client
+- hosting and DNS providers (Cloudflare, AWS, Azure and others), so shared provider infrastructure is not mistaken for a real link between sites
+- domain registration date and registrar (RDAP), with very new domains scored as risky
+- TLS certificate validity, issuer, age and SHA-256 fingerprint
+- where forms send data (off-site collectors, `mailto:`), and requests for card or identity details
+- static JavaScript analysis: Telegram/Discord exfiltration, keyloggers, script-based password capture, obfuscation, anti-inspection tricks (nothing is executed; secrets are redacted)
+- tracking IDs (Google Analytics/Tag Manager, Facebook pixel, Yandex, Telegram bot IDs) and page-template and favicon fingerprints, which later link related phishing sites
+
+Set `NEXUS_SENTINEL_INFRA=0` to skip infrastructure lookups, or `NEXUS_SENTINEL_RDAP=0` to skip registration lookups.
+
 ### Live Page and Redirect Checks
 
 The system can inspect:
@@ -182,11 +196,14 @@ NexusSentinel/
 │   ├── __init__.py
 │   ├── cli.py
 │   ├── detector.py
+│   ├── dns_client.py
 │   ├── domain_intel.py
+│   ├── infrastructure.py
 │   ├── jobs.py
 │   ├── live_checks.py
 │   ├── ml.py
 │   ├── netsafe.py
+│   ├── page_intel.py
 │   ├── service.py
 │   ├── store.py
 │   ├── url_features.py
@@ -198,10 +215,13 @@ NexusSentinel/
 ├── tests/
 │   ├── test_detector.py
 │   ├── test_domain_intel.py
+│   ├── test_intel_modules.py
 │   ├── test_jobs.py
 │   ├── test_netsafe.py
 │   ├── test_service.py
 │   └── test_web.py
+├── scripts/
+│   └── evaluate_rule_thresholds.py
 ├── requirements-ml.txt
 ├── ROADMAP.md
 └── README.md

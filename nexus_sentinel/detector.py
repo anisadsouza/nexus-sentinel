@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 from urllib.parse import urlparse
 
@@ -19,6 +19,7 @@ class DetectionResult:
     content_analysis: dict[str, object]
     redirect_analysis: dict[str, object]
     ml_analysis: dict[str, object]
+    infrastructure: dict[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -34,9 +35,9 @@ def analyze_url_with_live_checks(
 ) -> DetectionResult:
     features = extract_url_features(url)
     domain_profile = profile_domain(features.hostname, _url_path(url))
-    content_analysis, redirect_analysis = _collect_live_checks(url, live_fetcher)
+    content_analysis, redirect_analysis, infrastructure = _collect_live_checks(url, live_fetcher)
     score, factors, breakdown = _score_features(
-        features, content_analysis, redirect_analysis, domain_profile
+        features, content_analysis, redirect_analysis, domain_profile, infrastructure
     )
     serialized_features = _serialize_features(features, domain_profile)
     ml_analysis = build_ml_analysis(
@@ -54,6 +55,7 @@ def analyze_url_with_live_checks(
         content_analysis=content_analysis,
         redirect_analysis=redirect_analysis,
         ml_analysis=ml_analysis,
+        infrastructure=infrastructure,
     )
 
 
@@ -62,6 +64,7 @@ def _score_features(
     content_analysis: dict[str, object],
     redirect_analysis: dict[str, object],
     domain_profile: DomainProfile | None = None,
+    infrastructure: dict[str, object] | None = None,
 ) -> tuple[int, list[str], list[dict[str, object]]]:
     score = 0
     factors: list[str] = []
@@ -259,6 +262,8 @@ def _score_features(
 
     if domain_profile is not None:
         _add_domain_intel_rules(add_rule, features, domain_profile)
+    _add_page_intel_rules(add_rule, content_analysis)
+    _add_infrastructure_rules(add_rule, infrastructure or {}, domain_profile)
 
     return min(score, 100), factors, breakdown
 
@@ -317,6 +322,51 @@ def _add_domain_intel_rules(add_rule, features: UrlFeatures, profile: DomainProf
     )
 
 
+_SCRIPT_FINDING_RULES = {
+    # finding id -> (points, rule label, reason)
+    "telegram_exfiltration": (25, "script_exfiltration", "Page script sends data to a Telegram bot"),
+    "discord_webhook_exfiltration": (25, "script_exfiltration", "Page script sends data to a Discord webhook"),
+    "keylogger": (15, "script_keylogger", "Page script records keystrokes and sends them out"),
+    "credential_harvest_script": (15, "script_credential_harvest", "Page script reads the password field and sends it"),
+    "packed_javascript": (6, "script_obfuscation", "Page uses packed or obfuscated JavaScript"),
+    "obfuscator_identifiers": (6, "script_obfuscation", "Page uses packed or obfuscated JavaScript"),
+    "eval_decoded_payload": (6, "script_obfuscation", "Page uses packed or obfuscated JavaScript"),
+    "document_write_decoded": (6, "script_obfuscation", "Page uses packed or obfuscated JavaScript"),
+    "disable_right_click": (3, "anti_analysis", "Page tries to block inspection (right-click or developer tools)"),
+    "devtools_detection": (3, "anti_analysis", "Page tries to block inspection (right-click or developer tools)"),
+}
+
+
+def _add_page_intel_rules(add_rule, content: dict[str, object]) -> None:
+    applied: set[str] = set()
+    for finding in content.get("script_findings") or []:
+        rule = _SCRIPT_FINDING_RULES.get(str(finding.get("id")))
+        if rule and rule[1] not in applied:
+            applied.add(rule[1])
+            add_rule(True, rule[0], rule[1], rule[2])
+    add_rule(bool(content.get("form_to_email")), 10, "form_to_email", "A form on the page emails its contents to someone")
+    sensitive = [
+        form for form in content.get("forms") or []
+        if form.get("collects_card") or form.get("collects_identity")
+    ]
+    add_rule(bool(sensitive), 8, "sensitive_data_form", "Page asks for card or identity details")
+
+
+def _add_infrastructure_rules(
+    add_rule, infrastructure: dict[str, object], profile: DomainProfile | None
+) -> None:
+    if not infrastructure or (profile is not None and profile.official_brand):
+        return
+    registration = infrastructure.get("registration") or {}
+    age = registration.get("age_days") if isinstance(registration, dict) else None
+    if isinstance(age, int):
+        add_rule(age < 30, 20, "very_new_domain", f"Domain was registered only {age} day(s) ago")
+        add_rule(30 <= age < 180, 8, "new_domain", f"Domain is less than six months old ({age} days)")
+    tls = infrastructure.get("tls") or {}
+    if isinstance(tls, dict) and tls.get("verified") is False:
+        add_rule(True, 10, "invalid_certificate", f"Security certificate failed verification ({tls.get('verification_error') or 'unknown reason'})")
+
+
 def _rule_category(label: str) -> str:
     if label.startswith("impersonation_") or label in {
         "punycode_hostname",
@@ -330,6 +380,10 @@ def _rule_category(label: str) -> str:
         return "content"
     if label in {"cross_domain_redirect", "suspicious_redirect_chain", "downgrade_to_http", "url_shortener"}:
         return "redirect"
+    if label.startswith("script_") or label in {"anti_analysis", "form_to_email", "sensitive_data_form"}:
+        return "content"
+    if label in {"very_new_domain", "new_domain", "invalid_certificate"}:
+        return "infrastructure"
     return "url"
 
 
@@ -415,10 +469,18 @@ def _build_redirect_analysis_placeholder() -> dict[str, object]:
 def _collect_live_checks(
     url: str,
     live_fetcher,
-) -> tuple[dict[str, object], dict[str, object]]:
+) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
     if live_fetcher is None:
-        return _build_content_analysis_placeholder(), _build_redirect_analysis_placeholder()
-    return live_fetcher(url)
+        return (
+            _build_content_analysis_placeholder(),
+            _build_redirect_analysis_placeholder(),
+            {"status": "not_collected"},
+        )
+    result = live_fetcher(url)
+    # Older fetchers return (content, redirect); newer ones add infrastructure.
+    if len(result) == 2:
+        return result[0], result[1], {"status": "not_collected"}
+    return result[0], result[1], result[2]
 
 
 def _rule_explanation(label: str) -> tuple[str, str]:
@@ -534,6 +596,46 @@ def _rule_explanation(label: str) -> tuple[str, str]:
             "free_hosting": (
                 "Free hosting platform",
                 "Free website builders are cheap and disposable, so they are widely abused for phishing pages.",
+            ),
+            "script_exfiltration": (
+                "Stolen data sent to a chat bot",
+                "Phishing kits often deliver captured passwords straight to a Telegram bot or Discord webhook.",
+            ),
+            "script_keylogger": (
+                "Keystroke capture",
+                "The page records what you type and sends it before you even submit.",
+            ),
+            "script_credential_harvest": (
+                "Password sent by script",
+                "A script reads the password box and sends it elsewhere, bypassing the normal form.",
+            ),
+            "script_obfuscation": (
+                "Hidden code",
+                "Obfuscated JavaScript hides what the page really does, which is common in phishing kits.",
+            ),
+            "anti_analysis": (
+                "Blocks inspection",
+                "Disabling right-click or developer tools is a trick to stop people examining the page.",
+            ),
+            "form_to_email": (
+                "Form emails your data",
+                "A form that emails its contents is a cheap way for attackers to collect credentials.",
+            ),
+            "sensitive_data_form": (
+                "Asks for card or identity details",
+                "Requests for card numbers, CVV or identity numbers on an unverified site are high risk.",
+            ),
+            "very_new_domain": (
+                "Brand-new domain",
+                "Most phishing domains are used within days of registration, while established businesses rarely use brand-new domains.",
+            ),
+            "new_domain": (
+                "Recently registered domain",
+                "Young domains are more often used for scams than long-established ones.",
+            ),
+            "invalid_certificate": (
+                "Certificate problem",
+                "The site's security certificate could not be verified, so the connection may not be what it claims.",
             ),
             "obfuscated_ip_host": (
                 "Disguised IP address",
