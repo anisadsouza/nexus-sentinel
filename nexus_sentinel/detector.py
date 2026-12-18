@@ -5,7 +5,8 @@ from dataclasses import asdict, dataclass, field
 from urllib.parse import urlparse
 
 from nexus_sentinel.domain_intel import DomainProfile, profile_domain
-from nexus_sentinel.ml import build_ml_analysis
+from nexus_sentinel import risk_engine
+from nexus_sentinel.ml import build_ml_analysis, fusion_parameters, url_model_output
 from nexus_sentinel.url_features import UrlFeatures, extract_url_features
 
 
@@ -20,6 +21,7 @@ class DetectionResult:
     redirect_analysis: dict[str, object]
     ml_analysis: dict[str, object]
     infrastructure: dict[str, object] = field(default_factory=dict)
+    risk_engine: dict[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -29,33 +31,64 @@ def analyze_url(url: str) -> DetectionResult:
     return analyze_url_with_live_checks(url)
 
 
+@dataclass(frozen=True)
+class RuleAssessment:
+    score: int
+    factors: tuple[str, ...]
+    breakdown: tuple[dict[str, object], ...]
+    serialized_features: dict[str, object]
+
+
+def assess_rules(
+    url: str,
+    content_analysis: dict[str, object] | None = None,
+    redirect_analysis: dict[str, object] | None = None,
+    infrastructure: dict[str, object] | None = None,
+) -> RuleAssessment:
+    """Rule evidence only (no ML). Shared by the live service and training."""
+    features = extract_url_features(url)
+    domain_profile = profile_domain(features.hostname, _url_path(url))
+    score, factors, breakdown = _score_features(
+        features,
+        content_analysis if content_analysis is not None else _build_content_analysis_placeholder(),
+        redirect_analysis if redirect_analysis is not None else _build_redirect_analysis_placeholder(),
+        domain_profile,
+        infrastructure or {},
+    )
+    return RuleAssessment(
+        score=score,
+        factors=tuple(factors),
+        breakdown=tuple(breakdown),
+        serialized_features=_serialize_features(features, domain_profile),
+    )
+
+
 def analyze_url_with_live_checks(
     url: str,
     live_fetcher=None,
 ) -> DetectionResult:
-    features = extract_url_features(url)
-    domain_profile = profile_domain(features.hostname, _url_path(url))
     content_analysis, redirect_analysis, infrastructure = _collect_live_checks(url, live_fetcher)
-    score, factors, breakdown = _score_features(
-        features, content_analysis, redirect_analysis, domain_profile, infrastructure
-    )
-    serialized_features = _serialize_features(features, domain_profile)
+    rules = assess_rules(url, content_analysis, redirect_analysis, infrastructure)
+    url_model = url_model_output(url)
+    engine = risk_engine.assess(rules.breakdown, rules.score, url_model, fusion_parameters())
     ml_analysis = build_ml_analysis(
-        serialized_features,
+        rules.serialized_features,
         content_analysis,
         redirect_analysis,
+        url_model=url_model,
     )
 
     return DetectionResult(
-        risk_score=score,
-        classification=_classify(score),
-        risk_factors=tuple(factors),
-        extracted_features=serialized_features,
-        score_breakdown=tuple(breakdown),
+        risk_score=int(engine["risk_score"]),
+        classification=str(engine["classification"]),
+        risk_factors=rules.factors,
+        extracted_features=rules.serialized_features,
+        score_breakdown=rules.breakdown,
         content_analysis=content_analysis,
         redirect_analysis=redirect_analysis,
         ml_analysis=ml_analysis,
         infrastructure=infrastructure,
+        risk_engine=engine,
     )
 
 

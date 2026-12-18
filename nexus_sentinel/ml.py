@@ -1,16 +1,342 @@
+"""ML layer: the learned URL model used by the fused risk engine.
+
+The model, its fusion weights and thresholds are produced by
+``nexus_sentinel.training`` (domain-separated train/validation/test) and saved
+in ``data/models``. Run ``python scripts/train_risk_engine.py`` to retrain.
+
+If scikit-learn or the dataset is missing, a small synthetic Naive Bayes model
+is shown for information only, and the verdict uses the rule score.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from functools import lru_cache
 import hashlib
 import json
+import logging
 import math
 import os
 from pathlib import Path
 import random
+import threading
 
-from nexus_sentinel.url_features import extract_url_features
+from nexus_sentinel import risk_engine
+from nexus_sentinel.risk_model import FEATURE_INDEX, FEATURE_NAMES, feature_row
+
+_LOGGER = logging.getLogger(__name__)
+_ENGINE_ARTIFACT_PATH = Path(__file__).resolve().parent.parent / "data" / "models" / "url_risk_engine.joblib"
+_ENGINE_REPORT_PATH = _ENGINE_ARTIFACT_PATH.with_name("url_risk_engine_report.json")
+_MODEL_HISTORY_PATH = _ENGINE_ARTIFACT_PATH.with_name("url_risk_engine_history.json")
+_ENGINE_LOCK = threading.Lock()
+
+
+@dataclass(frozen=True)
+class _EngineBundle:
+    model: object
+    kind: str
+    params: risk_engine.FusionParameters
+    report: dict[str, object]
+    explainer: object | None
+
+
+def engine_paths() -> tuple[Path, Path]:
+    return _ENGINE_ARTIFACT_PATH, _ENGINE_REPORT_PATH
+
+
+def _engine_disabled() -> bool:
+    return os.environ.get("NEXUS_SENTINEL_URL_MODEL", "1").strip() == "0"
+
+
+@lru_cache(maxsize=1)
+def _get_engine() -> _EngineBundle | None:
+    if _engine_disabled():
+        return None
+    try:
+        import joblib  # noqa: F401
+        import numpy  # noqa: F401
+        import sklearn  # noqa: F401
+    except Exception:
+        return None
+    with _ENGINE_LOCK:
+        bundle = _load_engine()
+        if bundle is None and os.environ.get("NEXUS_SENTINEL_AUTO_TRAIN", "1").strip() != "0":
+            dataset_paths = _resolve_dataset_paths()
+            if dataset_paths:
+                try:
+                    train_and_save(dataset_paths)
+                    bundle = _load_engine()
+                except Exception:  # pragma: no cover - training failure falls back to rules
+                    _LOGGER.exception("Training the URL risk engine failed; using rules only")
+        return bundle
+
+
+def _load_engine() -> _EngineBundle | None:
+    import joblib
+
+    if not (_ENGINE_ARTIFACT_PATH.exists() and _ENGINE_REPORT_PATH.exists()):
+        return None
+    try:
+        report = json.loads(_ENGINE_REPORT_PATH.read_text(encoding="utf-8"))
+        artifact = joblib.load(_ENGINE_ARTIFACT_PATH)
+    except Exception:
+        return None
+    params = risk_engine.FusionParameters.from_report(report)
+    if (
+        params is None
+        or not isinstance(artifact, dict)
+        or artifact.get("feature_names") != list(FEATURE_NAMES)
+        or report.get("engine_version") != risk_engine.ENGINE_VERSION
+    ):
+        return None
+    dataset_paths = _resolve_dataset_paths()
+    if dataset_paths and report.get("dataset_signature") not in (None, _dataset_signature(dataset_paths)):
+        return None  # dataset changed: retrain
+    model = _single_threaded(artifact["model"])
+    kind = str(artifact.get("kind"))
+    explainer = None
+    if kind != "logistic_regression":
+        try:
+            import shap
+
+            explainer = shap.TreeExplainer(model)
+        except Exception:
+            explainer = None
+    return _EngineBundle(model=model, kind=kind, params=params, report=report, explainer=explainer)
+
+
+def train_and_save(dataset_paths: list[Path] | None = None, progress=None) -> dict[str, object]:
+    import joblib
+
+    from nexus_sentinel.training import train_engine
+
+    dataset_paths = dataset_paths or _resolve_dataset_paths()
+    artifact, report = train_engine(dataset_paths, progress=progress or (lambda message: _LOGGER.info(message)))
+    report["dataset_signature"] = _dataset_signature(dataset_paths)
+    report["dataset_version"] = report["dataset_signature"]["signature_hash"]
+    report["dataset_names"] = [path.stem for path in dataset_paths]
+    report["training_source"] = _build_training_source_label(dataset_paths)
+    _ENGINE_ARTIFACT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(artifact, _ENGINE_ARTIFACT_PATH)
+    _ENGINE_REPORT_PATH.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    _append_report_history(report)
+    _get_engine.cache_clear()
+    return report
+
+
+def update_report(extra: dict[str, object]) -> None:
+    """Merge evaluation results (external sets, adversarial suite) into the report."""
+    report = json.loads(_ENGINE_REPORT_PATH.read_text(encoding="utf-8"))
+    report.update(extra)
+    _ENGINE_REPORT_PATH.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    _get_engine.cache_clear()
+
+
+def fusion_parameters() -> risk_engine.FusionParameters | None:
+    bundle = _get_engine()
+    return bundle.params if bundle else None
+
+
+def url_model_output(url: str, explain: bool = True) -> dict[str, object] | None:
+    """Margin (log-odds) of the learned URL model and per-feature contributions."""
+    bundle = _get_engine()
+    if bundle is None:
+        return None
+    import numpy as np
+
+    from nexus_sentinel.training import model_margin
+
+    values = feature_row(url)
+    matrix = np.asarray([values], dtype=float)
+    margin = float(model_margin(bundle.model, bundle.kind, matrix)[0])
+    contributions: list[dict[str, object]] = []
+    if explain:
+        raw = _explain_row(bundle, matrix)
+        if raw is not None:
+            for name, value, contribution in zip(FEATURE_NAMES, values, raw):
+                if abs(float(contribution)) < 1e-6:
+                    continue
+                spec = FEATURE_INDEX[name]
+                contributions.append(
+                    {
+                        "feature": name,
+                        "label": spec.label,
+                        "description": spec.description,
+                        "value": round(float(value), 4),
+                        "contribution": round(float(contribution), 4),
+                    }
+                )
+    return {
+        "margin": margin,
+        "contributions": contributions,
+        "kind": bundle.kind,
+        "features": {name: round(float(value), 4) for name, value in zip(FEATURE_NAMES, values)},
+    }
+
+
+def _explain_row(bundle: _EngineBundle, matrix):
+    import numpy as np
+
+    if bundle.kind == "logistic_regression":
+        scaler, linear = bundle.model[0], bundle.model[-1]
+        return ((matrix - scaler.mean_) / scaler.scale_ * linear.coef_[0])[0]
+    if bundle.explainer is None:
+        return None
+    try:
+        values = bundle.explainer.shap_values(matrix)
+    except Exception:
+        return None
+    values = np.asarray(values[-1] if isinstance(values, list) else values, dtype=float)
+    return (values[0, :, -1] if values.ndim == 3 else values[0]).tolist()
+
+
+def build_ml_analysis(
+    extracted_features: dict[str, object],
+    content_analysis: dict[str, object],
+    redirect_analysis: dict[str, object],
+    url_model: dict[str, object] | None = None,
+) -> dict[str, object]:
+    vector = _feature_vector(extracted_features, content_analysis, redirect_analysis)
+    feature_vector = build_feature_vector_row(extracted_features, content_analysis, redirect_analysis)
+    bundle = _get_engine() if url_model else None
+    if bundle is None or url_model is None:
+        return _build_fallback_ml_analysis(vector, feature_vector)
+
+    params = bundle.params
+    # URL-only probability on the calibrated (validation-fitted) scale.
+    probability = risk_engine.sigmoid(params.intercept + params.url_model_weight * float(url_model["margin"]))
+    contributions = sorted(url_model.get("contributions", []), key=lambda item: -abs(float(item["contribution"])))
+    top = contributions[:5]
+    strongest = max((abs(float(item["contribution"])) for item in top), default=0.0)
+    report = bundle.report
+    return {
+        "status": "available",
+        "model_name": str(report.get("model_name")),
+        "model_version": str(report.get("engine_version")),
+        "trained_at": report.get("trained_at"),
+        "dataset_version": str(report.get("dataset_version", "unknown")),
+        "calibration_method": "logistic fusion fitted on the validation split",
+        "prediction_probability": round(probability * 100, 1),
+        "predicted_classification": _classify_probability(
+            probability, {"safe": params.suspicious_threshold, "phishing": params.phishing_threshold}
+        ),
+        "confidence_label": _confidence_label(probability),
+        "explanation_method": "linear" if bundle.kind == "logistic_regression" else "shap",
+        "shap_status": "available" if top else "unavailable",
+        "feature_vector": dict(url_model.get("features") or {}),
+        "top_signals": [
+            {
+                "feature": item["feature"],
+                "label": item["label"],
+                "description": item["description"],
+                "direction": "raises risk" if float(item["contribution"]) >= 0 else "lowers risk",
+                "strength": round(abs(float(item["contribution"])), 4),
+                "strength_pct": round(abs(float(item["contribution"])) / strongest * 100, 1) if strongest else 0.0,
+            }
+            for item in top
+        ],
+        "global_top_features": list(report.get("global_top_features", [])),
+        "training_source": report.get("training_source"),
+        "training_samples": sum(int(split["samples"]) for split in report.get("split_sizes", {}).values()),
+        "decision_thresholds": {"safe": params.suspicious_threshold, "phishing": params.phishing_threshold},
+        "notes": (
+            "This is the learned URL model on its own (hostname and path only). The final verdict combines it "
+            "with brand-impersonation, page, redirect and infrastructure evidence in the risk engine."
+        ),
+    }
+
+
+def get_model_report() -> dict[str, object]:
+    bundle = _get_engine()
+    dataset_paths = _resolve_dataset_paths()
+    history = _read_report_history()
+    if bundle is not None:
+        report = dict(bundle.report)
+        test = report.get("test", {})
+        phishing_level = test.get("phishing_level", {})
+        suspicious = test.get("suspicious_or_worse", {})
+        sizes = report.get("split_sizes", {})
+        report.update(
+            {
+                "status": "available",
+                "model_version": report.get("engine_version"),
+                "dataset_path": str(dataset_paths[0]) if dataset_paths else None,
+                "dataset_paths": [str(path) for path in dataset_paths],
+                "dataset_count": len(dataset_paths),
+                "training_samples": sum(int(item["samples"]) for item in sizes.values()),
+                "calibration_method": "logistic fusion fitted on the validation split",
+                "decision_thresholds": dict(report.get("fusion", {}).get("thresholds", {})),
+                # Summary in the shape the dashboard expects: the untouched test split.
+                "evaluation": {
+                    "precision": suspicious.get("precision"),
+                    "recall": suspicious.get("recall"),
+                    "f1_score": suspicious.get("f1"),
+                    "accuracy": _accuracy(suspicious),
+                    "roc_auc": test.get("roc_auc"),
+                    "average_precision": test.get("average_precision"),
+                    "brier": test.get("brier"),
+                    "ece": test.get("ece"),
+                    "false_positive_rate": suspicious.get("false_positive_rate"),
+                    "phishing_level": phishing_level,
+                    "confusion_matrix": [[suspicious.get("tn", 0), suspicious.get("fp", 0)], [suspicious.get("fn", 0), suspicious.get("tp", 0)]],
+                    "train_samples": sizes.get("train", {}).get("samples"),
+                    "test_samples": sizes.get("test", {}).get("samples"),
+                },
+                "history": history,
+                "history_count": len(history),
+            }
+        )
+        return report
+
+    return {
+        "status": "fallback",
+        "model_name": "SyntheticGaussianNaiveBayes",
+        "model_version": "fallback",
+        "training_source": "synthetic fallback",
+        "training_samples": 850,
+        "trained_at": None,
+        "dataset_path": str(_resolve_dataset_path()),
+        "dataset_paths": [str(path) for path in dataset_paths],
+        "dataset_version": "synthetic-fallback",
+        "dataset_count": len(dataset_paths),
+        "dataset_names": [path.stem for path in dataset_paths],
+        "calibration_method": "none",
+        "candidate_models": [],
+        "decision_thresholds": dict(_RISK_THRESHOLDS),
+        "global_top_features": [],
+        "evaluation": {},
+        "history": history,
+        "history_count": len(history),
+    }
+
+
+def _accuracy(metrics: dict[str, object]) -> float | None:
+    total = sum(int(metrics.get(key, 0) or 0) for key in ("tp", "fp", "fn", "tn"))
+    if not total:
+        return None
+    return round((int(metrics.get("tp", 0)) + int(metrics.get("tn", 0))) / total, 4)
+
+
+def _append_report_history(report_payload: dict[str, object]) -> None:
+    history = _read_report_history()
+    test = report_payload.get("test", {})
+    history.append(
+        {
+            "model_name": report_payload.get("model_name"),
+            "model_version": report_payload.get("engine_version"),
+            "trained_at": report_payload.get("trained_at"),
+            "dataset_version": report_payload.get("dataset_version"),
+            "training_source": report_payload.get("training_source"),
+            "evaluation": {
+                "precision": test.get("suspicious_or_worse", {}).get("precision"),
+                "recall": test.get("suspicious_or_worse", {}).get("recall"),
+                "f1_score": test.get("suspicious_or_worse", {}).get("f1"),
+                "roc_auc": test.get("roc_auc"),
+            },
+        }
+    )
+    _MODEL_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    _MODEL_HISTORY_PATH.write_text(json.dumps(history[-10:], indent=2), encoding="utf-8")
 
 
 _FEATURE_SPECS = (
@@ -144,12 +470,15 @@ _FEATURE_SPECS = (
     ),
 )
 
+
 _DEFAULT_DATASET_PATH = (
     Path(__file__).resolve().parent.parent
     / "data"
     / "training"
     / "esdaung_phishdataset_balanced_20000.xlsx"
 )
+
+
 _TRAINING_WEIGHTS = (
     0.55,
     1.25,
@@ -168,12 +497,14 @@ _TRAINING_WEIGHTS = (
     0.85,
     0.95,
 )
+
+
 _MODEL_DIR = Path(__file__).resolve().parent.parent / "data" / "models"
-_MODEL_ARTIFACT_PATH = _MODEL_DIR / "best_url_risk_model.joblib"
-_MODEL_REPORT_PATH = _MODEL_DIR / "best_url_risk_model_report.json"
-_MODEL_HISTORY_PATH = _MODEL_DIR / "best_url_risk_model_history.json"
-_MODEL_VERSION = "2026.05"
+
+
 _RISK_THRESHOLDS = {"safe": 0.35, "phishing": 0.70}
+
+
 _SUPPORTED_DATASET_SUFFIXES = {".xlsx", ".xls", ".csv"}
 
 
@@ -206,13 +537,6 @@ class _NaiveBayesModel:
         return 1.0 / (1.0 + math.exp(-margin))
 
 
-@dataclass(frozen=True)
-class _RealModelBundle:
-    probability_model: object
-    explanation_model: object
-    report: dict[str, object]
-
-
 def _single_threaded(model: object) -> object:
     """Force n_jobs=1 for inference. With n_jobs=-1, every single-row
     prediction starts a thread pool, which is slow and makes concurrent
@@ -240,33 +564,6 @@ def _single_threaded(model: object) -> object:
     return model
 
 
-@lru_cache(maxsize=4)
-def _tree_explainer(model_id: int):
-    import shap
-
-    bundle = _get_real_model_bundle()
-    return shap.TreeExplainer(bundle.explanation_model) if bundle else None
-
-
-def build_ml_analysis(
-    extracted_features: dict[str, object],
-    content_analysis: dict[str, object],
-    redirect_analysis: dict[str, object],
-) -> dict[str, object]:
-    vector = _feature_vector(extracted_features, content_analysis, redirect_analysis)
-    feature_vector = build_feature_vector_row(
-        extracted_features,
-        content_analysis,
-        redirect_analysis,
-    )
-
-    real_ml_result = _build_real_ml_analysis(vector, feature_vector)
-    if real_ml_result is not None:
-        return real_ml_result
-
-    return _build_fallback_ml_analysis(vector, feature_vector)
-
-
 def build_feature_vector_row(
     extracted_features: dict[str, object],
     content_analysis: dict[str, object],
@@ -278,87 +575,6 @@ def build_feature_vector_row(
         for (name, _label, _description, _transform), value in zip(
             _FEATURE_SPECS, vector
         )
-    }
-
-
-def get_model_report() -> dict[str, object]:
-    cached_report = _load_cached_report_if_current()
-    if cached_report is not None:
-        report = dict(cached_report)
-        report["status"] = "available"
-        report["dataset_path"] = str(_resolve_dataset_path())
-        report["dataset_paths"] = [str(path) for path in _resolve_dataset_paths()]
-        report["history"] = _read_report_history()
-        report["history_count"] = len(report["history"])
-        return report
-
-    return {
-        "status": "fallback",
-        "model_name": "SyntheticGaussianNaiveBayes",
-        "model_version": "fallback",
-        "training_source": "synthetic fallback",
-        "training_samples": 850,
-        "trained_at": None,
-        "dataset_path": str(_resolve_dataset_path()),
-        "dataset_paths": [str(path) for path in _resolve_dataset_paths()],
-        "dataset_version": "synthetic-fallback",
-        "dataset_count": len(_resolve_dataset_paths()),
-        "dataset_names": [path.stem for path in _resolve_dataset_paths()],
-        "calibration_method": "none",
-        "candidate_models": [],
-        "decision_thresholds": dict(_RISK_THRESHOLDS),
-        "global_top_features": [],
-        "evaluation": {},
-        "history": _read_report_history(),
-        "history_count": len(_read_report_history()),
-    }
-
-
-def _build_real_ml_analysis(
-    vector: tuple[float, ...],
-    feature_vector: dict[str, float],
-) -> dict[str, object] | None:
-    try:
-        import numpy as np
-    except Exception:
-        return None
-
-    bundle = _get_real_model_bundle()
-    if bundle is None:
-        return None
-
-    vector_array = np.asarray(vector, dtype=float)
-    probability = float(
-        bundle.probability_model.predict_proba(vector_array.reshape(1, -1))[0][1]
-    )
-    predicted_classification = _classify_probability(
-        probability,
-        bundle.report.get("decision_thresholds", _RISK_THRESHOLDS),
-    )
-    top_signals = _build_shap_explanation(bundle.explanation_model, vector_array)
-    report = bundle.report
-
-    return {
-        "status": "available",
-        "model_name": str(report.get("model_name", "RandomForestClassifier")),
-        "model_version": str(report.get("model_version", _MODEL_VERSION)),
-        "trained_at": report.get("trained_at"),
-        "dataset_version": str(report.get("dataset_version", "unknown")),
-        "calibration_method": str(report.get("calibration_method", "unknown")),
-        "prediction_probability": round(probability * 100, 1),
-        "predicted_classification": predicted_classification,
-        "confidence_label": _confidence_label(probability),
-        "explanation_method": "shap",
-        "shap_status": "available",
-        "feature_vector": feature_vector,
-        "top_signals": top_signals,
-        "global_top_features": list(report.get("global_top_features", [])),
-        "training_source": report.get("training_source", "Real URL dataset"),
-        "training_samples": report.get("training_samples", 0),
-        "candidate_models": list(report.get("candidate_models", [])),
-        "decision_thresholds": dict(report.get("decision_thresholds", _RISK_THRESHOLDS)),
-        "evaluation": dict(report.get("evaluation", {})),
-        "notes": "A calibrated local tree model is active and this result uses true SHAP feature contributions from a real labeled phishing URL dataset.",
     }
 
 
@@ -403,252 +619,6 @@ def _feature_vector(
         transform(extracted_features, content_analysis, redirect_analysis)
         for _name, _label, _description, transform in _FEATURE_SPECS
     )
-
-
-@lru_cache(maxsize=1)
-def _get_real_model_bundle() -> _RealModelBundle | None:
-    try:
-        import joblib
-        import numpy as np
-        import pandas as pd
-        from sklearn.base import clone
-        from sklearn.calibration import CalibratedClassifierCV
-        from sklearn.ensemble import (
-            ExtraTreesClassifier,
-            GradientBoostingClassifier,
-            RandomForestClassifier,
-        )
-        from sklearn.metrics import (
-            accuracy_score,
-            average_precision_score,
-            confusion_matrix,
-            f1_score,
-            precision_score,
-            recall_score,
-            roc_auc_score,
-        )
-        from sklearn.model_selection import train_test_split
-    except Exception:
-        return None
-
-    dataset_paths = _resolve_dataset_paths()
-    if not dataset_paths:
-        return None
-
-    dataset_signature = _dataset_signature(dataset_paths)
-    cached_report = _load_cached_report_if_current()
-
-    if _MODEL_ARTIFACT_PATH.exists() and cached_report is not None:
-        try:
-            artifact = joblib.load(_MODEL_ARTIFACT_PATH)
-            if isinstance(artifact, dict) and {
-                "probability_model",
-                "explanation_model",
-            }.issubset(artifact):
-                return _RealModelBundle(
-                    probability_model=_single_threaded(artifact["probability_model"]),
-                    explanation_model=_single_threaded(artifact["explanation_model"]),
-                    report=cached_report,
-                )
-        except Exception:
-            pass
-
-    frame = _read_dataset_frames(dataset_paths, pd)
-    if frame is None or "URLs" not in frame.columns or "Labels" not in frame.columns:
-        return None
-
-    training_vectors: list[tuple[float, ...]] = []
-    labels: list[int] = []
-
-    for row in frame.itertuples(index=False):
-        url = str(getattr(row, "URLs", "") or "").strip()
-        if not url:
-            continue
-
-        label = int(getattr(row, "Labels", 0))
-        features = extract_url_features(url)
-        serialized = {
-            "url_length": features.url_length,
-            "uses_https": features.uses_https,
-            "hostname": features.hostname,
-            "is_ip_hostname": features.is_ip_hostname,
-            "subdomain_count": features.subdomain_count,
-            "hostname_hyphen_count": features.hostname_hyphen_count,
-            "path_depth": features.path_depth,
-            "has_encoded_characters": features.has_encoded_characters,
-            "has_suspicious_tld": features.has_suspicious_tld,
-            "suspicious_keywords": list(features.suspicious_keywords),
-            "query_parameter_count": features.query_parameter_count,
-        }
-        vector = _feature_vector(
-            serialized,
-            {
-                "login_form_detected": False,
-                "password_field_detected": False,
-                "urgency_language_detected": False,
-                "external_scripts_detected": False,
-            },
-            {
-                "cross_domain_redirect_detected": False,
-                "suspicious_redirect_chain": False,
-            },
-        )
-        training_vectors.append(vector)
-        labels.append(label)
-
-    if not training_vectors:
-        return None
-
-    training_array = np.asarray(training_vectors, dtype=float)
-    labels_array = np.asarray(labels, dtype=int)
-    x_train, x_test, y_train, y_test = train_test_split(
-        training_array,
-        labels_array,
-        test_size=0.2,
-        random_state=42,
-        stratify=labels_array,
-    )
-
-    candidate_factories = (
-        (
-            "RandomForestClassifier",
-            lambda: RandomForestClassifier(
-                n_estimators=220,
-                max_depth=12,
-                min_samples_leaf=2,
-                random_state=42,
-                n_jobs=-1,
-            ),
-        ),
-        (
-            "ExtraTreesClassifier",
-            lambda: ExtraTreesClassifier(
-                n_estimators=260,
-                max_depth=14,
-                min_samples_leaf=2,
-                random_state=42,
-                n_jobs=-1,
-            ),
-        ),
-        (
-            "GradientBoostingClassifier",
-            lambda: GradientBoostingClassifier(random_state=42),
-        ),
-    )
-
-    evaluated_candidates: list[tuple[float, str, object, dict[str, float]]] = []
-
-    for name, factory in candidate_factories:
-        candidate = factory()
-        candidate.fit(x_train, y_train)
-        predictions = candidate.predict(x_test)
-        evaluation = {
-            "accuracy": round(float(accuracy_score(y_test, predictions)), 4),
-            "precision": round(float(precision_score(y_test, predictions)), 4),
-            "recall": round(float(recall_score(y_test, predictions)), 4),
-            "f1_score": round(float(f1_score(y_test, predictions)), 4),
-        }
-        evaluated_candidates.append((evaluation["f1_score"], name, candidate, evaluation))
-
-    evaluated_candidates.sort(key=lambda item: item[0], reverse=True)
-    _best_f1, best_name, explanation_model, quick_eval = evaluated_candidates[0]
-
-    probability_model, calibration_method = _build_calibrated_model(
-        base_model=clone(explanation_model),
-        x_train=x_train,
-        y_train=y_train,
-        calibrator_cls=CalibratedClassifierCV,
-    )
-
-    test_probabilities = probability_model.predict_proba(x_test)[:, 1]
-    tuned_thresholds = _tune_thresholds(y_test, test_probabilities)
-    predictions = (test_probabilities >= tuned_thresholds["phishing"]).astype(int)
-    matrix = confusion_matrix(y_test, predictions)
-    false_positives = int(matrix[0][1]) if matrix.shape == (2, 2) else 0
-    false_negatives = int(matrix[1][0]) if matrix.shape == (2, 2) else 0
-
-    evaluation = {
-        "accuracy": round(float(accuracy_score(y_test, predictions)), 4),
-        "precision": round(float(precision_score(y_test, predictions)), 4),
-        "recall": round(float(recall_score(y_test, predictions)), 4),
-        "f1_score": round(float(f1_score(y_test, predictions)), 4),
-        "roc_auc": round(float(roc_auc_score(y_test, test_probabilities)), 4),
-        "average_precision": round(
-            float(average_precision_score(y_test, test_probabilities)),
-            4,
-        ),
-        "confusion_matrix": matrix.tolist(),
-        "train_samples": int(x_train.shape[0]),
-        "test_samples": int(x_test.shape[0]),
-        "false_positives": false_positives,
-        "false_negatives": false_negatives,
-    }
-
-    training_source = _build_training_source_label(dataset_paths)
-    trained_at = datetime.now(timezone.utc).isoformat()
-    candidate_models = [
-        {
-            "model_name": name,
-            "accuracy": candidate_eval["accuracy"],
-            "precision": candidate_eval["precision"],
-            "recall": candidate_eval["recall"],
-            "f1_score": candidate_eval["f1_score"],
-        }
-        for _score, name, _candidate, candidate_eval in evaluated_candidates
-    ]
-    global_top_features = _build_global_feature_summary(explanation_model)
-
-    report_payload = {
-        "dataset_signature": dataset_signature,
-        "model_name": best_name,
-        "model_version": _MODEL_VERSION,
-        "training_source": training_source,
-        "training_samples": int(labels_array.shape[0]),
-        "trained_at": trained_at,
-        "dataset_version": dataset_signature["signature_hash"],
-        "dataset_count": len(dataset_paths),
-        "dataset_names": [path.stem for path in dataset_paths],
-        "calibration_method": calibration_method,
-        "candidate_models": candidate_models,
-        "decision_thresholds": tuned_thresholds,
-        "global_top_features": global_top_features,
-        "evaluation": evaluation,
-        "quick_eval_winner": quick_eval,
-    }
-
-    _MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    joblib.dump(
-        {
-            "probability_model": probability_model,
-            "explanation_model": explanation_model,
-        },
-        _MODEL_ARTIFACT_PATH,
-    )
-    _MODEL_REPORT_PATH.write_text(
-        json.dumps(report_payload, indent=2),
-        encoding="utf-8",
-    )
-    _append_report_history(report_payload)
-
-    return _RealModelBundle(
-        probability_model=_single_threaded(probability_model),
-        explanation_model=_single_threaded(explanation_model),
-        report=report_payload,
-    )
-
-
-def _build_calibrated_model(base_model, x_train, y_train, calibrator_cls):
-    try:
-        calibrator = calibrator_cls(estimator=base_model, method="sigmoid", cv=3)
-    except TypeError:  # pragma: no cover - sklearn API compatibility
-        calibrator = calibrator_cls(base_estimator=base_model, method="sigmoid", cv=3)
-
-    try:
-        calibrator.fit(x_train, y_train)
-        return calibrator, "sigmoid"
-    except Exception:
-        base_model.fit(x_train, y_train)
-        return base_model, "uncalibrated"
 
 
 @lru_cache(maxsize=1)
@@ -703,28 +673,6 @@ def _resolve_dataset_paths() -> list[Path]:
         else:
             resolved.append(candidate)
     return [path for path in resolved if path.exists()]
-
-
-def _read_dataset_frame(dataset_path: Path, pandas_module):
-    suffix = dataset_path.suffix.lower()
-    if suffix in {".xlsx", ".xls"}:
-        return pandas_module.read_excel(dataset_path)
-    if suffix == ".csv":
-        return pandas_module.read_csv(dataset_path)
-    return None
-
-
-def _read_dataset_frames(dataset_paths: list[Path], pandas_module):
-    frames = []
-    for dataset_path in dataset_paths:
-        frame = _read_dataset_frame(dataset_path, pandas_module)
-        if frame is not None:
-            frames.append(frame)
-    if not frames:
-        return None
-    if len(frames) == 1:
-        return frames[0]
-    return pandas_module.concat(frames, ignore_index=True)
 
 
 def _dataset_signature(dataset_paths: list[Path] | Path) -> dict[str, object]:
@@ -812,100 +760,6 @@ def _build_proxy_explanation(
     return top
 
 
-def _build_shap_explanation(explanation_model, vector_array) -> list[dict[str, object]]:
-    import numpy as np
-    import shap
-
-    explainer = _tree_explainer(id(explanation_model)) or shap.TreeExplainer(explanation_model)
-    shap_values = explainer.shap_values(vector_array.reshape(1, -1))
-    contributions = _extract_positive_class_shap_values(shap_values)
-    max_strength = max((abs(value) for value in contributions), default=0.0)
-
-    ranked = sorted(
-        enumerate(contributions),
-        key=lambda item: abs(item[1]),
-        reverse=True,
-    )
-    signals: list[dict[str, object]] = []
-
-    for index, contribution in ranked[:5]:
-        if float(vector_array[index]) <= 0:
-            continue
-
-        name, label, description, _transform = _FEATURE_SPECS[index]
-        strength = abs(float(contribution))
-        normalized_strength = 0.0 if max_strength == 0 else strength / max_strength
-        signals.append(
-            {
-                "feature": name,
-                "label": label,
-                "description": description,
-                "direction": "raises risk" if contribution >= 0 else "lowers risk",
-                "strength": round(strength, 4),
-                "strength_pct": round(normalized_strength * 100, 1),
-            }
-        )
-
-    return signals
-
-
-def _extract_positive_class_shap_values(shap_values) -> list[float]:
-    import numpy as np
-
-    if isinstance(shap_values, list):
-        return np.asarray(shap_values[-1][0], dtype=float).tolist()
-
-    values = np.asarray(shap_values, dtype=float)
-    if values.ndim == 3:
-        return values[0, :, -1].tolist()
-    return values[0].tolist()
-
-
-def _build_global_feature_summary(model) -> list[dict[str, object]]:
-    feature_importances = getattr(model, "feature_importances_", None)
-    if feature_importances is None:
-        return []
-
-    max_strength = max((float(value) for value in feature_importances), default=0.0)
-    ranked = sorted(
-        enumerate(feature_importances),
-        key=lambda item: float(item[1]),
-        reverse=True,
-    )
-    summary: list[dict[str, object]] = []
-
-    for index, raw_strength in ranked[:6]:
-        name, label, description, _transform = _FEATURE_SPECS[index]
-        strength = float(raw_strength)
-        strength_pct = 0.0 if max_strength == 0 else (strength / max_strength) * 100
-        summary.append(
-            {
-                "feature": name,
-                "label": label,
-                "description": description,
-                "strength": round(strength, 4),
-                "strength_pct": round(strength_pct, 1),
-            }
-        )
-
-    return summary
-
-
-def _load_cached_report_if_current() -> dict[str, object] | None:
-    dataset_paths = _resolve_dataset_paths()
-    if not dataset_paths or not _MODEL_REPORT_PATH.exists():
-        return None
-
-    try:
-        report = json.loads(_MODEL_REPORT_PATH.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-
-    if report.get("dataset_signature") != _dataset_signature(dataset_paths):
-        return None
-    return report
-
-
 def _build_training_source_label(dataset_paths: list[Path]) -> str:
     if len(dataset_paths) == 1:
         dataset_path = dataset_paths[0]
@@ -914,57 +768,6 @@ def _build_training_source_label(dataset_paths: list[Path]) -> str:
         return dataset_path.stem
 
     return f"Combined local URL datasets ({len(dataset_paths)})"
-
-
-def _tune_thresholds(y_test, probabilities) -> dict[str, float]:
-    best_threshold = _RISK_THRESHOLDS["phishing"]
-    best_f1 = -1.0
-
-    for step in range(45, 91):
-        candidate = step / 100.0
-        tp = fp = fn = 0
-        for label, probability in zip(y_test, probabilities):
-            predicted = 1 if probability >= candidate else 0
-            if predicted == 1 and label == 1:
-                tp += 1
-            elif predicted == 1 and label == 0:
-                fp += 1
-            elif predicted == 0 and label == 1:
-                fn += 1
-
-        precision = tp / (tp + fp) if (tp + fp) else 0.0
-        recall = tp / (tp + fn) if (tp + fn) else 0.0
-        f1 = (
-            2.0 * precision * recall / (precision + recall)
-            if (precision + recall)
-            else 0.0
-        )
-
-        if f1 > best_f1:
-            best_f1 = f1
-            best_threshold = candidate
-
-    safe_threshold = max(0.2, min(0.45, round(best_threshold * 0.5, 2)))
-    return {"safe": safe_threshold, "phishing": round(best_threshold, 2)}
-
-
-def _append_report_history(report_payload: dict[str, object]) -> None:
-    history = _read_report_history()
-    entry = {
-        "model_name": report_payload.get("model_name"),
-        "model_version": report_payload.get("model_version"),
-        "trained_at": report_payload.get("trained_at"),
-        "dataset_version": report_payload.get("dataset_version"),
-        "training_source": report_payload.get("training_source"),
-        "evaluation": report_payload.get("evaluation", {}),
-    }
-
-    if history and history[-1] == entry:
-        return
-
-    history.append(entry)
-    _MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    _MODEL_HISTORY_PATH.write_text(json.dumps(history[-10:], indent=2), encoding="utf-8")
 
 
 def _read_report_history() -> list[dict[str, object]]:
@@ -998,3 +801,5 @@ def _confidence_label(probability: float) -> str:
     if distance >= 0.2:
         return "medium confidence"
     return "low confidence"
+
+
