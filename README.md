@@ -177,6 +177,7 @@ Already working:
 - downloadable CSV and JSON reports
 - campaigns with priority, status and evidence-weighted links
 - analyst feedback: confirm or correct a verdict per URL or domain; the label overrides later scans and is exported for retraining (Feedback tab)
+- STIX 2.1 export for other security tools (`/api/stix/feed`, `/api/stix/domain/<domain>`, `/api/stix/campaign/<id>`; validated with the OASIS validator)
 - investigation reports for a domain or campaign (`/reports/domain/<domain>`, `/reports/campaign/<id>`, also as JSON or Markdown)
 - UI explanations and safety tips
 - automated test coverage for core flows
@@ -263,6 +264,7 @@ NexusSentinel/
 │   ├── graph.py
 │   ├── feedback.py
 │   ├── reports.py
+│   ├── stix_export.py        # STIX 2.1 bundles
 │   ├── weight_learning.py    # expert weights learned from reviews
 │   ├── infrastructure.py
 │   ├── jobs.py
@@ -291,6 +293,7 @@ NexusSentinel/
 │   ├── test_detector.py
 │   ├── test_domain_intel.py
 │   ├── test_feedback_reports.py
+│   ├── test_stix_export.py
 │   ├── test_graph.py
 │   ├── test_intel_modules.py
 │   ├── test_jobs.py

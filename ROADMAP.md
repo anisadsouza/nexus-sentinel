@@ -13,7 +13,7 @@ Status key: **Existing** (was already there), **Improved** (existing feature rew
 | 3 | Infrastructure relationship graph, evidence-weighted and explainable campaigns, historical change tracking, Campaigns dashboard tab | Done |
 | 4 | Detection intelligence: fused explainable risk engine (rules + ML), recalibrated thresholds, domain-split validation/test, evaluation on newer samples and unseen domains, adversarial suite, domain reputation | Done |
 | 5 | Investigation reports, campaign intelligence improvements, analyst feedback | Done |
-| 6 | Expert weights learned from analyst reviews (done), STIX 2.1 export, threat-intelligence feeds, alerts, authentication, deployment and final security testing; UI polish (responsive/mobile QA, wording) last, as part of deployment prep | In progress |
+| 6 | Expert weights learned from analyst reviews (done), STIX 2.1 export (done), threat-intelligence feeds, alerts, authentication, deployment and final security testing; UI polish (responsive/mobile QA, wording) last, as part of deployment prep | In progress |
 
 ## Core development
 
@@ -29,7 +29,7 @@ Status key: **Existing** (was already there), **Improved** (existing feature rew
 | 8 | Automated monitoring and alerts | Planned | Batch 6. |
 | 9 | Analyst feedback and false-positive handling | Done | `feedback.py`: analysts confirm phishing or mark legitimate, for one URL or a whole domain, with a note. The label overrides the automatic verdict on later scans (phishing ≥ 70, legitimate ≤ 34); the automatic result is kept beside it for audit. A Feedback tab shows agreement, false positives and missed phishing (measured only on reviewed links), retract, and CSV export of URL-level labels for retraining. API: `GET/POST /api/feedback`, `POST /api/feedback/<id>/retract`, `GET /api/feedback/export.csv`. |
 | 10 | Investigation reports | Done | `reports.py`: domain and campaign reports (summary, why, indicators, infrastructure, website, relationships, history, analyst decisions, recommended actions, caveat) as JSON, Markdown or a self-contained printable HTML page with every value escaped and no scripts. `/reports/domain/<d>`, `/reports/campaign/<id>`, `/api/reports/...?format=md`. Full case management (assignment, notes thread) is not built. |
-| 11 | STIX 2.1 and JSON exports | Planned | Batch 6. JSON exports for single results and ThreatLens already exist. |
+| 11 | STIX 2.1 and JSON exports | Done | `stix_export.py`: bundles for one website (`/api/stix/domain/<d>`), a campaign (`/api/stix/campaign/<id>`) or every phishing/suspicious website in a window (`/api/stix/feed?range=7\|30\|all`), with `?tlp=white\|green\|amber\|red` (default amber). Contains `indicator` objects for the website and up to 25 of its links (malicious-activity for phishing, anomalous-activity for suspicious; confidence = risk score, 95 when an analyst confirmed it), `domain-name` observables resolving to the non-shared IP addresses seen, a plain-language `note` with the reasons and the caveat, and `campaign` objects with `indicates` relationships. Websites an analyst marked safe are never exported. SDO ids are random UUIDv4 stored in the `stix_ids` table (schema v4) so repeat exports keep their ids; observable ids are the STIX-defined UUIDv5. Bundles pass the OASIS `stix2-validator` in strict mode. Dashboard links: ThreatLens, domain history and campaign detail. |
 | 12 | Threat-intelligence feed integration | Planned | Batch 6. Feeds are already used offline for evaluation (`scripts/download_eval_feeds.py`). |
 
 ## Additional engineering
