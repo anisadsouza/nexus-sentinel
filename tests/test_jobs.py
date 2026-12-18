@@ -1,3 +1,4 @@
+import os
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -186,3 +187,14 @@ class JobEndpointTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JobLimitDefaultsTests(unittest.TestCase):
+    def test_defaults_suit_investigations_and_are_configurable(self) -> None:
+        with patch.dict(os.environ, {}, clear=False):
+            for key in ("NEXUS_SENTINEL_JOB_QUICK_MAX", "NEXUS_SENTINEL_JOB_LIVE_MAX", "NEXUS_SENTINEL_JOB_RECOMMENDED"):
+                os.environ.pop(key, None)
+            limits = JobLimits.from_env()
+        self.assertEqual((limits.quick_max_urls, limits.live_max_urls, limits.recommended_urls), (5_000, 1_000, 1_000))
+        with patch.dict(os.environ, {"NEXUS_SENTINEL_JOB_QUICK_MAX": "20000"}):
+            self.assertEqual(JobLimits.from_env().quick_max_urls, 20_000)

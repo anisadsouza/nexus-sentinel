@@ -350,7 +350,8 @@ async function loadRecentJobs() {
     const limits = data.limits || {};
     const limitCopy = document.getElementById("batch-limit-copy");
     if (limitCopy && limits.quick_max_urls) {
-      limitCopy.textContent = `Quick scan: up to ${Number(limits.quick_max_urls).toLocaleString()} links (URL, impersonation and AI checks). Live checks: up to ${Number(limits.live_max_urls).toLocaleString()} links (also visits each page, so it is much slower).`;
+      const recommended = limits.recommended_urls ? ` Recommended: about ${Number(limits.recommended_urls).toLocaleString()} links per batch.` : "";
+      limitCopy.textContent = `Quick scan: up to ${Number(limits.quick_max_urls).toLocaleString()} links (URL, impersonation and AI checks). Live checks: up to ${Number(limits.live_max_urls).toLocaleString()} links (also visits each page, so it is much slower).${recommended} Duplicate links are removed automatically.`;
     }
     const jobs = Array.isArray(data.jobs) ? data.jobs : [];
     if (!jobs.length) {

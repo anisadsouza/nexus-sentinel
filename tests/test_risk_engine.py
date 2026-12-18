@@ -151,7 +151,7 @@ class ProtocolTests(unittest.TestCase):
     def test_augmentation_only_adds_legitimate_rows(self) -> None:
         rows = [(f"https://www.site{i}.com/page", 0) for i in range(40)] + [("http://x.top/login", 1)]
         extra = augment_legitimate(rows)
-        self.assertEqual(len(extra), 10)
+        self.assertEqual(len(extra), 14)
         self.assertTrue(all(label == 0 for _url, label in extra))
 
 

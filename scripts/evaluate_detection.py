@@ -96,6 +96,16 @@ if tranco.exists():
         domains = [row[1] for row in csv.reader(handle) if len(row) >= 2 and 100_000 < int(row[0]) <= 100_000 + args.limit]
     homepages = unseen([f"https://{domain}/" for domain in domains])
     results.append(evaluate("tranco_100k_plus_homepages", homepages, 0, "Popular legitimate domains outside the reputation list (rank > 100,000)"))
+wikipedia = external / "wikipedia_links.txt"
+if wikipedia.exists():
+    from nexus_sentinel.training import reputation_inputs
+
+    links = unseen([line.strip() for line in wikipedia.read_text(encoding="utf-8").splitlines() if line.strip()])
+    results.append(evaluate("wikipedia_cited_links", sample(links), 0,
+                            "Real deep links cited on Wikipedia (news, records, products), domains absent from training data"))
+    obscure = [url for url in links if not reputation_inputs(url)["popular_rank"] and not reputation_inputs(url)["official_brand"]]
+    results.append(evaluate("wikipedia_cited_links_no_reputation", sample(obscure), 0,
+                            "Same, only domains outside the reputation list (tests the URL model itself)"))
 hard = ROOT / "scripts" / "data" / "legit_hard_urls.txt"
 hard_urls = [line.strip() for line in hard.read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")]
 results.append(evaluate("legit_sign_in_and_account_pages", hard_urls, 0, "Real sign-in, account, payment and documentation pages"))
