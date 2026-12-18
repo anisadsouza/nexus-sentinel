@@ -10,8 +10,9 @@
   <body>
     <header class="topbar">
       <div class="topbar-inner">
-        <p class="topbar-label">Nexus Sentinel</p>
+        <p class="topbar-label">NEXUS SENTINEL</p>
         <div class="topbar-actions">
+          <span class="status-dot" aria-label="System online"></span>
           <button
             id="theme-toggle"
             type="button"
@@ -27,11 +28,40 @@
 
     <main class="layout">
       <section class="hero">
+        <p class="eyebrow">Phishing link checker</p>
         <h1>Is this link safe to open?</h1>
         <p class="lede">
           Paste a link from an email, text message or chat. Nexus Sentinel looks for signs of phishing
           (fake pages that try to steal passwords or payment details) and tells you why, in plain words.
         </p>
+        <div class="hero-summary-strip" aria-label="What it does">
+          <span class="hero-summary-pill">Clear answer first</span>
+          <span class="hero-summary-pill">Reasons in plain words</span>
+          <span class="hero-summary-pill">Check one link or a whole list</span>
+          <span class="hero-summary-pill">Spot repeat scams</span>
+        </div>
+        <div class="hero-pillars" aria-label="What you can do">
+          <article class="hero-pillar">
+            <p class="section-kicker">Check a link</p>
+            <p class="hero-pillar-value">Safe, be careful or phishing</p>
+            <p class="hero-pillar-copy">A score out of 100 and the clues behind it.</p>
+          </article>
+          <article class="hero-pillar">
+            <p class="section-kicker">Check a list</p>
+            <p class="hero-pillar-value">Many links at once</p>
+            <p class="hero-pillar-copy">Upload a CSV file; it keeps running if you leave the page.</p>
+          </article>
+          <article class="hero-pillar">
+            <p class="section-kicker">ThreatLens</p>
+            <p class="hero-pillar-value">What your saved checks share</p>
+            <p class="hero-pillar-copy">The tricks and brands that keep coming up.</p>
+          </article>
+          <article class="hero-pillar">
+            <p class="section-kicker">Campaigns</p>
+            <p class="hero-pillar-value">Sites run by the same people</p>
+            <p class="hero-pillar-copy">Groups of fake sites and what links them.</p>
+          </article>
+        </div>
       </section>
 
       <nav class="workspace-tabs" aria-label="Dashboard sections">
@@ -58,6 +88,7 @@
       <section id="url-panel" class="workspace-panel is-active">
         <div class="panel-head">
           <div>
+            <p class="section-kicker">Single link</p>
             <h2>Check a link</h2>
           </div>
         </div>
@@ -104,6 +135,7 @@
       <section id="batch-panel" class="workspace-panel" hidden>
         <div class="panel-head">
           <div>
+            <p class="section-kicker">Many links</p>
             <h2>Check a list of links</h2>
             <p class="panel-copy">
               Upload a CSV file with one link per row. Checking runs in the background, so you can leave this page and come back later.
@@ -151,7 +183,8 @@
       <section id="threatlens-panel" class="workspace-panel" hidden>
         <div class="panel-head">
           <div>
-            <h2>ThreatLens: what your saved checks have in common</h2>
+            <p class="section-kicker">ThreatLens</p>
+            <h2>What your saved checks have in common</h2>
             <p class="panel-copy">
               A summary of every saved result: how many were risky, which tricks keep coming up, and how that changes over time.
             </p>
@@ -169,7 +202,8 @@
       <section id="campaigns-panel" class="workspace-panel" hidden>
         <div class="panel-head">
           <div>
-            <h2>Campaigns: phishing sites that seem to be run by the same people</h2>
+            <p class="section-kicker">Campaigns</p>
+            <h2>Phishing sites that seem to be run by the same people</h2>
             <p class="panel-copy">
               We group websites when they share things that are hard to share by accident, such as the place stolen data is sent.
               Each group says what they share. Only saved thorough checks are used.
@@ -195,7 +229,8 @@
       <section id="feedback-panel" class="workspace-panel" hidden>
         <div class="panel-head">
           <div>
-            <h2>Reviews: answers people have given</h2>
+            <p class="section-kicker">Reviews</p>
+            <h2>Answers people have given</h2>
             <p class="panel-copy">
               Every time someone marks a result as "It's phishing" or "It's safe", it is listed here.
               These answers replace the automatic result and show how often the checker was right.
@@ -213,18 +248,19 @@
       <section id="tips-panel" class="workspace-panel" hidden>
         <div class="panel-head">
           <div>
+            <p class="section-kicker">Tips</p>
             <h2>What to look for before trusting a link</h2>
           </div>
         </div>
 
-        <ol class="tips-plain">
+        <article class="tips-card-plain"><ol class="tips-plain">
           <li><strong>Read the website name carefully.</strong> In <code>paypal.com.account-check.top</code> the real website is <code>account-check.top</code>, not PayPal. Look at the part just before the first single “/”.</li>
           <li><strong>Watch for look-alike letters.</strong> <code>paypa1.com</code> (number one) and <code>rnicrosoft.com</code> (r + n) are fakes.</li>
           <li><strong>Be suspicious of pressure.</strong> “Your account will be closed”, “payment failed”, “verify within 24 hours” are classic tricks to make you hurry.</li>
           <li><strong>Don't log in from a link.</strong> Open the app or type the company's address yourself, then check your account there.</li>
           <li><strong>The padlock doesn't mean safe.</strong> Phishing sites use HTTPS too. It only means the connection is private, not that the site is honest.</li>
           <li><strong>If you already entered a password,</strong> change it straight away, everywhere you reused it, and turn on two-step sign-in.</li>
-        </ol>
+        </ol></article>
       </section>
     </main>
 
