@@ -1940,3 +1940,26 @@ select, .analyst-scope {
 #watch-form input { flex: 1 1 200px; }
 .tab-badge[hidden] { display: none; }
 #alerts-results .batch-table-wrap + h4 { margin-top: 22px; }
+
+/* Sign-in page and account bar (batch 6, step 5) */
+.login-layout { max-width: 480px; }
+.login-card h1 { font-size: 32px; }
+.login-form { display: grid; gap: 8px; margin-top: 18px; }
+.login-form label { font-size: 14px; font-weight: 600; color: var(--factor-text); }
+.login-form input { width: 100%; box-sizing: border-box; }
+.login-form button { margin-top: 10px; }
+.account-bar { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--muted); }
+.account-bar strong { color: var(--text); font-weight: 600; }
+.account-bar button { min-height: 34px; padding: 6px 12px; font-size: 14px; }
+.role-pill { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent-strong); }
+[data-needs-role][hidden] { display: none !important; }
+.admin-grid { display: grid; gap: 16px; }
+.audit-ok { color: var(--green-text); }
+.audit-broken { color: var(--danger); font-weight: 600; }
+body[data-role="viewer"] .needs-analyst,
+body[data-role="viewer"] .needs-admin,
+body[data-role="analyst"] .needs-admin { display: none !important; }
+.password-dialog { max-width: 420px; width: calc(100% - 32px); border: 1px solid var(--border); border-radius: 8px; color: var(--text); background: var(--surface-raised); }
+.password-dialog::backdrop { background: rgba(15, 23, 42, 0.45); }
+.admin-password { max-width: 190px; }
+#admin-create input { flex: 1 1 200px; width: auto; }

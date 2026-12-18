@@ -179,6 +179,7 @@ Already working:
 - analyst feedback: confirm or correct a verdict per URL or domain; the label overrides later scans and is exported for retraining (Feedback tab)
 - public phishing lists (OpenPhish, PhishTank) downloaded every 6 hours; a listing is one clue, not an automatic verdict, and out-of-date lists are ignored
 - alerts (Alerts tab, optional signed webhook): watched websites changing, confirmed phishing sites back online, growing campaigns, feed problems, safe-judged links that appear on a list, and drift in recent scans
+- sign-in with three roles (viewer, analyst, admin), an Admin tab for people and learning, and a tamper-evident activity log
 - STIX 2.1 export for other security tools (`/api/stix/feed`, `/api/stix/domain/<domain>`, `/api/stix/campaign/<id>`; validated with the OASIS validator)
 - investigation reports for a domain or campaign (`/reports/domain/<domain>`, `/reports/campaign/<id>`, also as JSON or Markdown)
 - UI explanations and safety tips
@@ -229,6 +230,24 @@ The dashboard runs on `http://127.0.0.1:9010` by default and will try the next a
 6. **Reviews:** the answers from step 2, agreement with the checker, undo, and the CSV export for retraining.
 7. **Alerts:** add a website to the watchlist, see feed status and *Update now*, and any alerts. For a demo without contacting OpenPhish/PhishTank, start with `NEXUS_SENTINEL_FEEDS=off`.
 
+### Sign-in and roles
+
+A fresh local install has no users and no sign-in: the dashboard only listens on 127.0.0.1 and every request acts as a built-in local admin. As soon as one user exists (or with `NEXUS_SENTINEL_AUTH=1`) everyone must sign in. Create the first admin from a terminal:
+
+```bash
+python -m nexus_sentinel.auth create-user alice --role admin     # asks for a password (12+ characters)
+```
+
+(or in the Admin tab while sign-in is still off). Then add people in the Admin tab, or with `create-user`, `set-role`, `set-password`, `disable-user`, `list-users`; `verify-audit` checks the activity log has not been edited.
+
+| Role | Can |
+|---|---|
+| viewer | check links without saving, read results, ThreatLens, campaigns, alerts and reports |
+| analyst | also save checks, check lists, review results, manage the watchlist and alerts, export STIX and review data |
+| admin | also manage people, update the phishing lists, run learning from reviews, read the activity log |
+
+Set `NEXUS_SENTINEL_SECURE_COOKIES=1` when the dashboard is served over HTTPS, and `NEXUS_SENTINEL_TRUST_PROXY=1` only behind a reverse proxy that sets `X-Forwarded-For` (used for sign-in throttling and the activity log).
+
 Feed and alert settings: `NEXUS_SENTINEL_FEEDS=off` (no feed downloads), `NEXUS_SENTINEL_FEED_INTERVAL_HOURS` (default 6), `NEXUS_SENTINEL_ALERTS=off` (no periodic checks), `NEXUS_SENTINEL_ALERT_WEBHOOK=https://...` (POST each new alert as JSON; public https addresses only) and `NEXUS_SENTINEL_ALERT_SECRET` (adds an `X-Nexus-Signature: sha256=<HMAC>` header so the receiver can verify it).
 
 For a clean demo that leaves your real history alone, use a separate database: `NEXUS_SENTINEL_DB_PATH=data/demo.db python -m nexus_sentinel.web` (`data/*.db` is gitignored).
@@ -271,6 +290,7 @@ NexusSentinel/
 │   ├── reports.py
 │   ├── stix_export.py        # STIX 2.1 bundles
 │   ├── feeds.py              # OpenPhish / PhishTank feeds
+│   ├── auth.py               # users, roles, sessions, audit log (+ CLI)
 │   ├── alerts.py             # alerts, watchlist, drift, webhook
 │   ├── weight_learning.py    # expert weights learned from reviews
 │   ├── infrastructure.py
@@ -303,6 +323,7 @@ NexusSentinel/
 │   ├── test_stix_export.py
 │   ├── test_feeds.py
 │   ├── test_alerts.py
+│   ├── test_auth.py
 │   ├── test_graph.py
 │   ├── test_intel_modules.py
 │   ├── test_jobs.py

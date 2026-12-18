@@ -5,11 +5,13 @@ import json
 from ipaddress import ip_address
 import os
 import socket
+import threading
 from pathlib import Path
 from socketserver import ThreadingMixIn
 from urllib.parse import unquote, parse_qs, urlparse
 from wsgiref.simple_server import WSGIServer, make_server
 
+from nexus_sentinel.auth import LOCAL_USER, AuthError, AuthManager, ROLES, has_role
 from nexus_sentinel.jobs import JobError, JobManager
 from nexus_sentinel.live_checks import run_live_checks
 from nexus_sentinel import reports, stix_export
@@ -63,6 +65,8 @@ class DashboardApp:
             legacy_json_path=legacy_json_path,
         )
         self._jobs = JobManager(self._service)
+        self.auth = AuthManager(self._service.store)
+        self._learning_lock = threading.Lock()
 
     @property
     def jobs(self) -> JobManager:
@@ -84,6 +88,35 @@ class DashboardApp:
             status_code, message = rejection
             return self._json_response(start_response, status_code, {"error": message})
 
+        # ---- sign-in and roles (see auth.py) ----
+        if path == "/healthz":
+            self._service.store.query_one("SELECT 1")
+            return self._json_response(start_response, 200, {"status": "ok"})
+        if path == "/styles.css":
+            return self._file_response(start_response, "styles.css", "text/css")
+        auth_on = self.auth.enabled()
+        user = self.auth.user_for_token(self.auth.token_from_environ(environ)) if auth_on else dict(LOCAL_USER)
+        environ["nexus.user"] = user
+        environ["nexus.address"] = _client_address(environ)
+        if path.startswith("/api/auth/"):
+            return self._handle_auth(environ, start_response, path, method, auth_on, user)
+        if path in ("/login", "/login.js"):
+            if path == "/login.js":
+                return self._file_response(start_response, "login.js", "application/javascript")
+            if user is not None:
+                return self._redirect(start_response, "/")
+            return self._file_response(start_response, "login.html", "text/html")
+        if user is None:
+            if method == "GET" and (path == "/" or path.startswith("/reports/")):
+                return self._redirect(start_response, "/login")
+            return self._json_response(start_response, 401, {"error": "Please sign in.", "sign_in": True})
+        needed = _required_role(path, method, environ)
+        if not has_role(user, needed):
+            self.auth.audit(user, "denied", f"{method} {path}", f"needs {needed}", environ["nexus.address"])
+            return self._json_response(start_response, 403, {"error": f"Your role ({user['role']}) can't do this. Ask an admin for {needed} access."})
+        if path.startswith("/api/admin/"):
+            return self._handle_admin(environ, start_response, path, method, user)
+
         if path == "/":
             return self._file_response(start_response, "index.html", "text/html")
         if path == "/app.js":
@@ -94,10 +127,8 @@ class DashboardApp:
             return self._file_response(
                 start_response, "campaigns.js", "application/javascript"
             )
-        if path == "/alerts.js":
-            return self._file_response(start_response, "alerts.js", "application/javascript")
-        if path == "/styles.css":
-            return self._file_response(start_response, "styles.css", "text/css")
+        if path in ("/alerts.js", "/account.js", "/admin.js"):
+            return self._file_response(start_response, path[1:], "application/javascript")
         if path == "/api/analyze":
             return self._handle_analyze(environ, start_response)
         if path == "/api/analyze-batch":
@@ -111,6 +142,8 @@ class DashboardApp:
             return self._json_response(start_response, 200, {"feeds": feeds.status(), "matches": feeds.scan_matches(limit=100)})
         if path == "/api/feeds/refresh" and method == "POST":
             started = self._service.feeds.refresh_in_background(on_refresh=self._service.alerts.on_feed_refresh)
+            if started:
+                self._audit(environ, "feed_refresh")
             return self._json_response(start_response, 202 if started else 409, {"started": started, "feeds": self._service.feeds.status()})
         if path.startswith(("/api/alerts", "/api/watchlist")):
             return self._handle_alerts(environ, start_response, path, method)
@@ -159,6 +192,114 @@ class DashboardApp:
             )
         return self._json_response(start_response, 404, {"error": "Not found"})
 
+    # ---------------------------------------------------------------- auth
+    def _audit(self, environ: dict, action: str, target: str = "", detail: str = "") -> None:
+        self.auth.audit(environ.get("nexus.user"), action, target, detail, environ.get("nexus.address", ""))
+
+    def _handle_auth(self, environ: dict, start_response, path: str, method: str, auth_on: bool, user) -> list[bytes]:
+        address = environ["nexus.address"]
+        if path == "/api/auth/me" and method == "GET":
+            return self._json_response(
+                start_response, 200 if user else 401, {"auth_enabled": auth_on, "user": user, "roles": list(ROLES)}
+            )
+        if path == "/api/auth/login" and method == "POST":
+            if not auth_on:
+                return self._json_response(start_response, 400, {"error": "Sign-in is not switched on."})
+            try:
+                payload = self._read_json_body(environ)
+                signed_in, token = self.auth.login(str(payload.get("username", "")), str(payload.get("password", "")), address)
+            except AuthError as error:
+                return self._json_response(start_response, 401, {"error": str(error)})
+            except ValueError as error:
+                return self._json_response(start_response, 400, {"error": str(error)})
+            return self._json_response(start_response, 200, {"user": signed_in}, [("Set-Cookie", self.auth.session_cookie(token))])
+        if path == "/api/auth/logout" and method == "POST":
+            if user and auth_on:
+                self.auth.audit(user, "logout", user["username"], "", address)
+            self.auth.logout(self.auth.token_from_environ(environ))
+            return self._json_response(start_response, 200, {"signed_out": True}, [("Set-Cookie", self.auth.clear_cookie())])
+        if path == "/api/auth/password" and method == "POST":
+            if not user or user.get("local"):
+                return self._json_response(start_response, 401, {"error": "Please sign in."})
+            try:
+                payload = self._read_json_body(environ)
+                self.auth.login(user["username"], str(payload.get("current_password", "")), address)  # re-check, throttled
+                self.auth.set_password(user["username"], str(payload.get("new_password", "")))
+            except AuthError as error:
+                return self._json_response(start_response, 400, {"error": str(error)})
+            except ValueError as error:
+                return self._json_response(start_response, 400, {"error": str(error)})
+            self.auth.audit(user, "password_changed", user["username"], "own password", address)
+            return self._json_response(start_response, 200, {"changed": True, "sign_in": True}, [("Set-Cookie", self.auth.clear_cookie())])
+        return self._json_response(start_response, 404, {"error": "Not found."})
+
+    def _handle_admin(self, environ: dict, start_response, path: str, method: str, user: dict) -> list[bytes]:
+        if path == "/api/admin/users" and method == "GET":
+            return self._json_response(start_response, 200, {"users": self.auth.list_users(), "auth_enabled": self.auth.enabled()})
+        if path in ("/api/admin/users", "/api/admin/users/update") and method == "POST":
+            try:
+                payload = self._read_json_body(environ)
+                username = str(payload.get("username", "")).strip().lower()
+                if path == "/api/admin/users":
+                    created = self.auth.create_user(username, str(payload.get("password", "")), str(payload.get("role", "viewer")))
+                    self._audit(environ, "user_created", created["username"], f"role {created['role']}")
+                else:
+                    if username == str(user.get("username")) and ("role" in payload or payload.get("disabled")):
+                        raise AuthError("You can't change your own role or disable yourself.")
+                    if "role" in payload:
+                        self.auth.set_role(username, str(payload["role"]))
+                        self._audit(environ, "role_changed", username, f"role {payload['role']}")
+                    if "disabled" in payload:
+                        self.auth.set_disabled(username, bool(payload["disabled"]))
+                        self._audit(environ, "user_disabled" if payload["disabled"] else "user_enabled", username)
+                    if payload.get("password"):
+                        self.auth.set_password(username, str(payload["password"]))
+                        self._audit(environ, "password_reset", username)
+            except (AuthError, ValueError) as error:
+                return self._json_response(start_response, 400, {"error": str(error)})
+            return self._json_response(start_response, 200, {"users": self.auth.list_users(), "auth_enabled": self.auth.enabled()})
+        if path == "/api/admin/audit" and method == "GET":
+            query = parse_qs(environ.get("QUERY_STRING", ""))
+            return self._json_response(
+                start_response, 200, {"entries": self.auth.audit_entries(_int_param(query, "limit", 200)), "chain": self.auth.verify_audit_chain()}
+            )
+        if path == "/api/admin/learn-weights" and method == "POST":
+            try:
+                payload = self._read_json_body(environ)
+            except ValueError:
+                payload = {}
+            if payload.get("reset"):
+                from nexus_sentinel.weight_learning import reset
+
+                switched = reset()
+                self._audit(environ, "learning_reset", "", "switched off" if switched else "nothing to switch off")
+                return self._json_response(start_response, 200, {"reset": switched, "learning": review_learning_status()})
+            if not self._learning_lock.acquire(blocking=False):
+                return self._json_response(start_response, 409, {"error": "Learning is already running."})
+            self._audit(environ, "learning_started")
+            threading.Thread(target=self._learn_weights, args=(dict(user), environ["nexus.address"]), daemon=True).start()
+            return self._json_response(start_response, 202, {"started": True})
+        return self._json_response(start_response, 404, {"error": "Not found."})
+
+    def _learn_weights(self, user: dict, address: str) -> None:
+        from nexus_sentinel.ml import engine_model_id
+        from nexus_sentinel.weight_learning import NotEnoughReviews, learn
+
+        try:
+            result = learn(self._service.store, model_id=engine_model_id())
+            detail = f"{result['examples']} examples; {'adopted' if result['adopted'] else 'not adopted (expert weights predict as well)'}"
+        except NotEnoughReviews as error:
+            detail = f"not enough reviews: {error}"
+        except Exception as error:  # recorded, never raised into the server
+            detail = f"failed: {error}"
+        finally:
+            self._learning_lock.release()
+        self.auth.audit(user, "learning_finished", "", detail, address)
+
+    def _redirect(self, start_response, location: str) -> list[bytes]:
+        start_response("303 See Other", [("Location", location), *SECURITY_HEADERS])
+        return [b""]
+
     def _handle_analyze(self, environ: dict, start_response) -> list[bytes]:
         query = parse_qs(environ.get("QUERY_STRING", ""))
         raw_url = (query.get("url") or [""])[0].strip()
@@ -204,6 +345,8 @@ class DashboardApp:
 
         csv_text = str(payload.get("csv_text", "")).strip()
         private_scan = bool(payload.get("private", True))
+        if not private_scan and not has_role(environ.get("nexus.user"), "analyst"):
+            return self._json_response(start_response, 403, {"error": "Saving results to the shared history needs the analyst role."})
 
         if not csv_text:
             return self._json_response(
@@ -256,6 +399,7 @@ class DashboardApp:
         if action == "" and method == "GET":
             return self._json_response(start_response, 200, {"job": self._jobs.get(job_id)})
         if action == "cancel" and method == "POST":
+            self._audit(environ, "job_cancelled", job_id)
             return self._json_response(start_response, 200, {"job": self._jobs.cancel(job_id)})
         if action == "results" and method == "GET":
             return self._json_response(
@@ -271,6 +415,7 @@ class DashboardApp:
             )
         if action == "download" and method == "GET":
             fmt = (query.get("format") or ["csv"])[0]
+            self._audit(environ, "export", f"job {job_id}", fmt)
             if fmt == "jsonl":
                 body, content_type, extension = self._jobs.stream_jsonl(job_id), "application/x-ndjson", "jsonl"
             else:
@@ -310,6 +455,8 @@ class DashboardApp:
             if raw_id is not None and (isinstance(raw_id, bool) or not isinstance(raw_id, int)):
                 return self._json_response(start_response, 400, {"error": "id must be a number."})
             changed = alerts.mark_read(raw_id)
+            if raw_id is None:
+                self._audit(environ, "alerts_read_all", "", f"{changed} alerts")
             return self._json_response(start_response, 200, {"changed": changed, "unread": alerts.unread_count()})
         if path == "/api/watchlist" and method == "POST":
             try:
@@ -317,6 +464,7 @@ class DashboardApp:
                 entry = alerts.watch(str(payload.get("domain", "")), str(payload.get("note", "")))
             except ValueError as error:
                 return self._json_response(start_response, 400, {"error": str(error)})
+            self._audit(environ, "watch_added", entry["domain"])
             return self._json_response(start_response, 201, {"watch": entry, "watchlist": alerts.watchlist()})
         if path == "/api/watchlist/remove" and method == "POST":
             try:
@@ -324,6 +472,8 @@ class DashboardApp:
             except ValueError as error:
                 return self._json_response(start_response, 400, {"error": str(error)})
             removed = alerts.unwatch(str(payload.get("domain", "")))
+            if removed:
+                self._audit(environ, "watch_removed", str(payload.get("domain", "")))
             return self._json_response(start_response, 200 if removed else 404, {"removed": removed, "watchlist": alerts.watchlist()})
         return self._json_response(start_response, 404, {"error": "Not found."})
 
@@ -350,19 +500,23 @@ class DashboardApp:
             if record is None and payload.get("engine_classification") in ("safe", "suspicious", "phishing"):
                 # Private scans are not saved; the dashboard sends the verdict it showed.
                 record = {"classification": payload["engine_classification"], "risk_engine": {"probability": payload.get("engine_probability")}}
+            user = environ.get("nexus.user") or {}
             try:
                 entry = feedback.add(
                     url,
                     str(payload.get("label", "")),
                     scope=str(payload.get("scope", "url")),
                     note=str(payload.get("note", "")),
-                    analyst=str(payload.get("analyst", "")),
+                    # Signed-in users can't put someone else's name on a review.
+                    analyst=str(payload.get("analyst", "")) if user.get("local") else str(user.get("username", "")),
                     record=record,
                 )
             except ValueError as error:
                 return self._json_response(start_response, 400, {"error": str(error)})
+            self._audit(environ, "review_added", entry.get("url") or entry.get("domain", ""), f"{entry['label']} ({entry['scope']})")
             return self._json_response(start_response, 201, {"feedback": entry, "summary": feedback.summary()})
         if path == "/api/feedback/export.csv" and method == "GET":
+            self._audit(environ, "export", "reviews csv")
             buffer = StringIO()
             writer = csv.writer(buffer)
             writer.writerow(["URLs", "Labels"])
@@ -390,6 +544,7 @@ class DashboardApp:
                 return self._json_response(start_response, 404, {"error": "Feedback not found."})
             if not feedback.retract(feedback_id):
                 return self._json_response(start_response, 404, {"error": "Feedback not found or already retracted."})
+            self._audit(environ, "review_retracted", str(feedback_id))
             return self._json_response(start_response, 200, {"retracted": feedback_id, "summary": feedback.summary()})
         return self._json_response(start_response, 404, {"error": "Not found."})
 
@@ -443,6 +598,7 @@ class DashboardApp:
             return self._json_response(
                 start_response, 404, {"error": "Nothing to export: no saved phishing or suspicious results here (websites marked safe by a reviewer are never exported)."}
             )
+        self._audit(environ, "export", f"stix {name}", f"tlp {tlp}")
         body = json.dumps(bundle, indent=2).encode("utf-8")
         start_response(
             "200 OK",
@@ -502,16 +658,18 @@ class DashboardApp:
         if not csv_text:
             return self._json_response(start_response, 400, {"error": "Upload a CSV file with at least one URL."})
         mode = str(payload.get("mode", "quick"))
+        save = not bool(payload.get("private", True))
         try:
             urls = _extract_urls_from_csv_text(csv_text, limit=self._jobs.limits.quick_max_urls * 2)
             job = self._jobs.submit(
                 urls,
                 mode=mode,
-                save=not bool(payload.get("private", True)),
+                save=save,
                 source_name=str(payload.get("source_name", "")),
             )
         except (ValueError, JobError) as error:
             return self._json_response(start_response, 400, {"error": str(error)})
+        self._audit(environ, "job_created", str(job.get("id", "")), f"{len(urls)} links, {mode}, {'saved' if save else 'not saved'}")
         return self._json_response(start_response, 202, {"job": job})
 
     def _job_limits(self) -> dict[str, object]:
@@ -535,13 +693,14 @@ class DashboardApp:
         return [body]
 
     def _json_response(
-        self, start_response, status_code: int, payload: dict[str, object]
+        self, start_response, status_code: int, payload: dict[str, object], extra_headers: list | None = None
     ) -> list[bytes]:
         return self._json_download_response(
             start_response,
             status_code,
             payload,
             filename=None,
+            extra_headers=extra_headers,
         )
 
     def _json_download_response(
@@ -550,10 +709,11 @@ class DashboardApp:
         status_code: int,
         payload: dict[str, object],
         filename: str | None,
+        extra_headers: list | None = None,
     ) -> list[bytes]:
         body = json.dumps(payload).encode("utf-8")
         status_text = f"{status_code} {HTTPStatus(status_code).phrase}"
-        headers = [("Content-Type", "application/json"), *SECURITY_HEADERS]
+        headers = [("Content-Type", "application/json"), *SECURITY_HEADERS, *(extra_headers or [])]
         if filename:
             headers.append(
                 ("Content-Disposition", f'attachment; filename="{filename}"')
@@ -605,6 +765,36 @@ def main() -> None:
         server.serve_forever()
 
 
+ANALYST_POST_PREFIXES = ("/api/feedback", "/api/watchlist", "/api/alerts/read", "/api/jobs")
+ANALYST_GET_PREFIXES = ("/api/stix/", "/api/feedback/export.csv")
+
+
+def _required_role(path: str, method: str, environ: dict) -> str:
+    """Minimum role per route. Checks that depend on the request body (saving a
+    batch) are made in the handlers."""
+    if path.startswith("/api/admin/") or (path == "/api/feeds/refresh"):
+        return "admin"
+    if method == "POST" and path.startswith(ANALYST_POST_PREFIXES):
+        return "analyst"
+    if method == "GET" and (path.startswith(ANALYST_GET_PREFIXES) or (path.startswith("/api/jobs/") and path.endswith("/download"))):
+        return "analyst"  # bulk exports of saved intelligence
+    if path == "/api/analyze":
+        private = (parse_qs(environ.get("QUERY_STRING", "")).get("private") or ["1"])[0].strip().lower()
+        if private not in {"1", "true", "yes", "on"}:
+            return "analyst"  # saving to the shared history
+    return "viewer"
+
+
+def _client_address(environ: dict) -> str:
+    # Behind a reverse proxy every request comes from the proxy; with
+    # NEXUS_SENTINEL_TRUST_PROXY=1 the address the proxy appended is used instead.
+    if os.environ.get("NEXUS_SENTINEL_TRUST_PROXY", "").strip() == "1":
+        forwarded = str(environ.get("HTTP_X_FORWARDED_FOR") or "").split(",")[-1].strip()
+        if forwarded:
+            return forwarded[:64]
+    return str(environ.get("REMOTE_ADDR") or "")[:64]
+
+
 def _reject_unsafe_request(environ: dict, method: str) -> tuple[int, str] | None:
     # DNS-rebinding defence: a malicious site that points its own hostname at
     # 127.0.0.1 would arrive with its hostname in the Host header.
@@ -614,6 +804,14 @@ def _reject_unsafe_request(environ: dict, method: str) -> tuple[int, str] | None
         return 403, "This host name is not allowed. Set NEXUS_SENTINEL_ALLOWED_HOSTS to permit it."
 
     if method == "POST":
+        # A browser always sends Origin on cross-site POSTs: refuse foreign ones.
+        origin = str(environ.get("HTTP_ORIGIN") or "").strip()
+        if origin and origin != "null":
+            origin_host = (urlparse(origin).hostname or "").lower()
+            if origin_host not in {host.strip("[]") for host in _allowed_hosts()} or origin_host != hostname.lower().strip("[]"):
+                return 403, "Cross-site requests are not allowed."
+        elif origin == "null":
+            return 403, "Cross-site requests are not allowed."
         # Browsers cannot send cross-site application/json without a CORS
         # preflight (which this server never approves), so this blocks CSRF.
         content_type = str(environ.get("CONTENT_TYPE") or "").split(";", 1)[0].strip().lower()

@@ -7,11 +7,12 @@
     <link rel="icon" href="data:,">
     <link rel="stylesheet" href="/styles.css">
   </head>
-  <body>
+  <body data-role="viewer">
     <header class="topbar">
       <div class="topbar-inner">
         <p class="topbar-label">NEXUS SENTINEL</p>
         <div class="topbar-actions">
+          <div id="account-bar" class="account-bar" hidden></div>
           <span class="status-dot" aria-label="System online"></span>
           <button
             id="theme-toggle"
@@ -68,7 +69,7 @@
         <button type="button" class="workspace-tab is-active" data-panel-target="url-panel">
           Check a link
         </button>
-        <button type="button" class="workspace-tab" data-panel-target="batch-panel">
+        <button type="button" class="workspace-tab needs-analyst" data-panel-target="batch-panel">
           Check a list
         </button>
         <button type="button" class="workspace-tab" data-panel-target="threatlens-panel">
@@ -82,6 +83,9 @@
         </button>
         <button type="button" class="workspace-tab" data-panel-target="alerts-panel">
           Alerts <span id="alerts-badge" class="tab-badge" hidden></span>
+        </button>
+        <button type="button" class="workspace-tab needs-admin" data-panel-target="admin-panel">
+          Admin
         </button>
         <button type="button" class="workspace-tab" data-panel-target="tips-panel">
           Tips
@@ -267,6 +271,25 @@
         </section>
       </section>
 
+      <section id="admin-panel" class="workspace-panel" hidden>
+        <div class="panel-head">
+          <div>
+            <p class="section-kicker">Admin</p>
+            <h2>People, learning and the activity log</h2>
+            <p class="panel-copy">
+              Decide who can use Nexus Sentinel and what they can do, let the checker learn from reviews,
+              and see a record of every important action.
+            </p>
+          </div>
+        </div>
+        <section id="admin-results" aria-live="polite">
+          <article class="empty-state-card compact-empty-state">
+            <p class="section-kicker">Admin</p>
+            <p class="empty-state-copy">Open this tab to load users and the activity log.</p>
+          </article>
+        </section>
+      </section>
+
       <section id="tips-panel" class="workspace-panel" hidden>
         <div class="panel-head">
           <div>
@@ -286,8 +309,10 @@
       </section>
     </main>
 
+    <script src="/account.js"></script>
     <script src="/app.js"></script>
     <script src="/campaigns.js"></script>
     <script src="/alerts.js"></script>
+    <script src="/admin.js"></script>
   </body>
 </html>

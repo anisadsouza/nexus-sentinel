@@ -74,7 +74,7 @@ function renderAlerts(alertsData, feedsData) {
               <span class="muted alert-time">${esc(formatTimestamp(alert.created_at))}</span>
             </div>
             <p>${esc(alert.detail)}</p>
-            ${alert.read ? "" : `<button type="button" class="secondary alert-read" data-alert-id="${esc(alert.id)}">Mark as read</button>`}
+            ${alert.read ? "" : `<button type="button" class="secondary alert-read needs-analyst" data-alert-id="${esc(alert.id)}">Mark as read</button>`}
           </li>`
         )
         .join("")}</ul>`
@@ -88,7 +88,7 @@ function renderAlerts(alertsData, feedsData) {
     <article class="plain-section">
       <div class="alert-section-head">
         <h4>Latest alerts${alertsData.unread ? ` (${esc(alertsData.unread)} new)` : ""}</h4>
-        ${alertsData.unread ? '<button type="button" class="secondary" id="alerts-read-all">Mark all as read</button>' : ""}
+        ${alertsData.unread ? '<button type="button" class="secondary needs-analyst" id="alerts-read-all">Mark all as read</button>' : ""}
       </div>
       ${list}
       <p class="plain-footnote">${alertsData.webhook ? "Alerts are also sent to your configured webhook." : "Tip: an administrator can also send alerts to another system with a webhook (see the README)."}</p>
@@ -97,7 +97,7 @@ function renderAlerts(alertsData, feedsData) {
     <article class="plain-section">
       <h4>Websites you watch</h4>
       <p>We'll alert you when a watched website's result, server address or security certificate changes the next time it's checked.</p>
-      <form id="watch-form" class="analyst-form">
+      <form id="watch-form" class="analyst-form needs-analyst">
         <input id="watch-domain" type="text" maxlength="300" placeholder="example.com" aria-label="Website to watch" required>
         <input id="watch-note" type="text" maxlength="300" placeholder="Why? (optional)" aria-label="Why? (optional)">
         <button type="submit">Watch</button>
@@ -108,7 +108,7 @@ function renderAlerts(alertsData, feedsData) {
           ? `<ul class="watch-list">${watch
               .map(
                 (item) => `<li><strong>${esc(item.domain)}</strong>${item.note ? ` <span class="muted">${esc(item.note)}</span>` : ""}
-                  <button type="button" class="secondary watch-remove" data-domain="${esc(item.domain)}">Stop watching</button></li>`
+                  <button type="button" class="secondary watch-remove needs-analyst" data-domain="${esc(item.domain)}">Stop watching</button></li>`
               )
               .join("")}</ul>`
           : '<p class="muted">You aren\'t watching any websites yet.</p>'
@@ -118,7 +118,7 @@ function renderAlerts(alertsData, feedsData) {
     <article class="plain-section">
       <div class="alert-section-head">
         <h4>Public phishing lists</h4>
-        <button type="button" class="secondary" id="feeds-refresh">Update now</button>
+        <button type="button" class="secondary needs-admin" id="feeds-refresh">Update now</button>
       </div>
       <p>We regularly download public lists of reported phishing links (OpenPhish and PhishTank). A link being listed counts as one clue, not proof: lists can contain mistakes, and an out-of-date list is ignored.</p>
       <p class="form-message muted" id="feeds-message"></p>

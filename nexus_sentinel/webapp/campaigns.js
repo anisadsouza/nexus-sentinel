@@ -136,7 +136,7 @@ function renderCampaignDetail(container, campaign, graph) {
         <div class="report-links">
           <a class="report-link" href="/reports/campaign/${encodeURIComponent(campaign.id)}" target="_blank" rel="noopener">Investigation report</a>
           <a class="report-link" href="/api/reports/campaign/${encodeURIComponent(campaign.id)}?format=md">Markdown</a>
-          <a class="report-link" href="/api/stix/campaign/${encodeURIComponent(campaign.id)}" title="STIX 2.1 file that other security tools can import">For security tools (STIX)</a>
+          <a class="report-link needs-analyst" href="/api/stix/campaign/${encodeURIComponent(campaign.id)}" title="STIX 2.1 file that other security tools can import">For security tools (STIX)</a>
         </div>
       </div>
       <section>
@@ -278,7 +278,7 @@ async function loadDomainHistory(domain, targetId = null) {
         <div class="report-links">
           <a class="report-link" href="/reports/domain/${encodeURIComponent(history.domain)}" target="_blank" rel="noopener">Investigation report</a>
           <a class="report-link" href="/api/reports/domain/${encodeURIComponent(history.domain)}?format=md">Markdown</a>
-          <a class="report-link" href="/api/stix/domain/${encodeURIComponent(history.domain)}" title="STIX 2.1 file that other security tools can import">For security tools (STIX)</a>
+          <a class="report-link needs-analyst" href="/api/stix/domain/${encodeURIComponent(history.domain)}" title="STIX 2.1 file that other security tools can import">For security tools (STIX)</a>
         </div>
         <p class="factor-impact">${esc(history.scan_count)} saved scans (${esc(history.live_scan_count)} live) · first seen ${esc(formatTimestamp(history.first_seen))} · latest verdict ${esc(history.latest_classification)}${history.campaign_id ? ` · part of ${esc(history.campaign_id)}` : ""}</p>
         <section><p class="section-kicker">Observed infrastructure</p><div class="fact-grid">${valueRows || '<p class="content-note">No live infrastructure recorded yet.</p>'}</div></section>
@@ -498,7 +498,7 @@ function buildAnalystSection(data) {
     ? `<p class="plain-footnote"><a href="/reports/domain/${encodeURIComponent(domain)}" target="_blank" rel="noopener">Open a printable report for ${esc(domain)}</a></p>`
     : "";
   return `
-    <section class="plain-section analyst-card" data-feedback-url="${esc(data.url)}" data-engine-classification="${esc((engine.automatic && engine.automatic.classification) || data.classification)}" data-engine-probability="${esc(engine.probability ?? "")}">
+    <section class="plain-section analyst-card needs-analyst" data-feedback-url="${esc(data.url)}" data-engine-classification="${esc((engine.automatic && engine.automatic.classification) || data.classification)}" data-engine-probability="${esc(engine.probability ?? "")}">
       <h4>Do you know better?</h4>
       <p>If you know this link is phishing or safe, tell us. Your answer replaces ours the next time this link is checked, and helps improve the checker.</p>
       <div class="analyst-form">
@@ -596,7 +596,7 @@ function renderFeedback(items, summary, learning = {}) {
     </div>
     <p class="helper-copy">The checker agreed with people <strong>${esc(agreement)}</strong> of the time. This only counts links someone chose to review, so it isn't a full accuracy figure.</p>
     ${buildLearningNote(learning)}
-    <p class="plain-footnote"><a href="/api/feedback/export.csv">Download answers as a CSV file</a> (single-link answers only, for retraining the checker).</p>
+    <p class="plain-footnote needs-analyst"><a href="/api/feedback/export.csv">Download answers as a CSV file</a> (single-link answers only, for retraining the checker).</p>
     ${
       items.length
         ? `<div class="batch-table-wrap"><table class="batch-table">
@@ -609,7 +609,7 @@ function renderFeedback(items, summary, learning = {}) {
                   <td><span class="risk-pill ${item.label === "phishing" ? "status-phishing" : "status-safe"}">${item.label === "phishing" ? "Phishing" : "Safe"}</span></td>
                   <td>${esc(item.engine_classification ? humanVerdictTitle(item.engine_classification) : "Unknown")}</td>
                   <td>${esc(item.note || "")}</td>
-                  <td><button type="button" class="secondary retract-button" data-feedback-id="${esc(item.id)}">Undo</button></td>
+                  <td><button type="button" class="secondary retract-button needs-analyst" data-feedback-id="${esc(item.id)}">Undo</button></td>
                 </tr>`
               )
               .join("")}</tbody></table></div>`
