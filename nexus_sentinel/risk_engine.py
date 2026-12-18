@@ -25,7 +25,7 @@ engine falls back to the legacy rule score and its 35/70 thresholds.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 
 ENGINE_VERSION = "fused-1"
@@ -113,6 +113,8 @@ class FusionParameters:
     suspicious_threshold: float
     phishing_threshold: float
     url_model_base: float  # expected margin of the URL model (SHAP base value)
+    # Expert weights learned from analyst reviews (weight_learning.py); None = fixed values.
+    expert_weights: "dict[str, float] | None" = field(default=None, hash=False, compare=False)
 
     @classmethod
     def from_report(cls, report: dict[str, object]) -> "FusionParameters | None":
@@ -264,10 +266,14 @@ def assess(
         if rule not in EXPERT_EVIDENCE:
             continue
         weight, group = EXPERT_EVIDENCE[rule]
+        expert_weight = weight
+        if params.expert_weights and rule in params.expert_weights:
+            weight = params.expert_weights[rule]
         expert_total += weight
-        grouped.setdefault(group, []).append(
-            {"rule": rule, "label": item.get("title") or rule, "reason": item.get("reason"), "log_odds": weight}
-        )
+        entry = {"rule": rule, "label": item.get("title") or rule, "reason": item.get("reason"), "log_odds": weight}
+        if abs(weight - expert_weight) >= 0.01:
+            entry["expert_log_odds"] = expert_weight  # shows the adjustment made by reviews
+        grouped.setdefault(group, []).append(entry)
     reputation_items = reputation_evidence(reputation)
     if reputation_items:
         grouped["reputation"] = reputation_items
@@ -278,7 +284,7 @@ def assess(
                 {
                     "group": group,
                     "label": GROUP_LABELS[group],
-                    "kind": "expert",
+                    "kind": "learned_from_reviews" if any("expert_log_odds" in item for item in grouped[group]) else "expert",
                     "log_odds": round(sum(float(item["log_odds"]) for item in grouped[group]), 3),
                     "items": grouped[group],
                 }

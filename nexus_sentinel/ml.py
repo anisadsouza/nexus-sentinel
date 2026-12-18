@@ -10,7 +10,7 @@ is shown for information only, and the verdict uses the rule score.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 import hashlib
 import json
@@ -134,7 +134,13 @@ def update_report(extra: dict[str, object]) -> None:
 
 def fusion_parameters() -> risk_engine.FusionParameters | None:
     bundle = _get_engine()
-    return bundle.params if bundle else None
+    if bundle is None:
+        return None
+    # Expert weights learned from analyst reviews, when adopted (re-read when the file changes).
+    from nexus_sentinel.weight_learning import active_weights
+
+    learned = active_weights()
+    return replace(bundle.params, expert_weights=learned) if learned else bundle.params
 
 
 def url_model_output(url: str, explain: bool = True) -> dict[str, object] | None:
@@ -289,6 +295,9 @@ def get_model_report() -> dict[str, object]:
                 "history_count": len(history),
             }
         )
+        from nexus_sentinel.weight_learning import status as review_learning_status
+
+        report["review_learning"] = review_learning_status()
         return report
 
     return {

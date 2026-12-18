@@ -13,7 +13,7 @@ Status key: **Existing** (was already there), **Improved** (existing feature rew
 | 3 | Infrastructure relationship graph, evidence-weighted and explainable campaigns, historical change tracking, Campaigns dashboard tab | Done |
 | 4 | Detection intelligence: fused explainable risk engine (rules + ML), recalibrated thresholds, domain-split validation/test, evaluation on newer samples and unseen domains, adversarial suite, domain reputation | Done |
 | 5 | Investigation reports, campaign intelligence improvements, analyst feedback | Done |
-| 6 | STIX 2.1 export, threat-intelligence feeds, alerts, authentication, deployment and final security testing; UI polish (responsive/mobile QA, wording) last, as part of deployment prep | Planned |
+| 6 | Expert weights learned from analyst reviews (done), STIX 2.1 export, threat-intelligence feeds, alerts, authentication, deployment and final security testing; UI polish (responsive/mobile QA, wording) last, as part of deployment prep | In progress |
 
 ## Core development
 
@@ -39,8 +39,8 @@ Status key: **Existing** (was already there), **Improved** (existing feature rew
 | 13 | Authentication and role-based access control | Planned | Batch 6. |
 | 14 | Audit logs | Planned | Batch 6. |
 | 15 | Historical infrastructure tracking | Done | Per domain: first seen, verdict changes, page online/offline, and added/removed values for IPs, name servers, mail servers, certificates, registrar, tracking IDs, form collectors, landing site, templates and icons, with first/last-seen spans for each value. Infrastructure is only compared between live scans that collected it, so quick scans never create false "changes". Storage schema v2 backfills observations from older databases automatically. |
-| 16 | Performance and scalability benchmarking | In progress | Quick-mode jobs run at ~350 URLs/s (100,000 URLs in about 5 minutes, including a crash and resume). CSV export of 20k rows streams in 0.2 s. Live inspection takes about 1.5–5 s per URL (DNS and RDAP run in parallel with the fetch). A formal benchmark script is batch 7. |
-| 17 | Automated and security testing | In progress | SSRF, redirect validation, credential stripping, security headers, Host-header, CSRF and job reliability tests (failure isolation, cancellation, resume after restart, limits, CSV formula-injection) added. `python -m unittest` now discovers the suite (91 tests). |
+| 16 | Performance and scalability benchmarking | In progress | Quick-mode jobs run at ~350 URLs/s (100,000 URLs in about 5 minutes, including a crash and resume). CSV export of 20k rows streams in 0.2 s. Live inspection takes about 1.5–5 s per URL (DNS and RDAP run in parallel with the fetch). A formal benchmark script is planned for batch 6. |
+| 17 | Automated and security testing | In progress | SSRF, redirect validation, credential stripping, security headers, Host-header, CSRF and job reliability tests (failure isolation, cancellation, resume after restart, limits, CSV formula-injection) added. `python -m unittest` now discovers the suite (109 tests). |
 | 18 | Deployment and documentation | Planned | Batch 6. |
 
 ## Research extensions
@@ -50,7 +50,7 @@ Status key: **Existing** (was already there), **Improved** (existing feature rew
 | 19 | Multimodal machine learning | Optional | Needs labelled page/infrastructure data, which the stored evidence from batches 2 and 3 will start to provide. |
 | 20 | Graph-based machine learning | Optional | Depends on enough labelled graph data. |
 | 21 | Concept drift detection | Planned | The dataset audit and the 2026 feed comparison already show drift (HTTPS share of phishing: 57% in training data vs ~96% in 2026). Automated PSI monitoring is planned with alerts (batch 6). |
-| 22 | Human-in-the-loop model improvement | Planned | Batches 5 and 6 (feedback stored, then used to build curated training data). |
+| 22 | Human-in-the-loop model improvement | Done (first step) | `weight_learning.py` + `scripts/learn_expert_weights.py`: the fixed expert weights (page, redirect, infrastructure and link-format clues) are re-estimated from reviewed scans by logistic regression with a prior centred on the expert values, non-negative, and only for clues seen in at least 5 reviewed scans. Needs 30 reviewed scans with 10 of each answer. Adopted only if it beats the expert weights on held-out websites (5-fold, grouped by domain); the dashboard marks adjusted clues and the Reviews tab says how many answers it learned from. Running it from the dashboard waits for authentication. Reviews are not a random sample, so no accuracy is claimed from them. |
 
 ## Known issues to fix
 

@@ -136,6 +136,8 @@ Results on the untouched test split (unseen domains) and newer samples (`scripts
 
 **Real legitimate deep links in training.** The main dataset's legitimate URLs are mostly short (8% have a digit in the path, against 36% of phishing URLs), so the model first learned that any depth or number in a path means phishing: 24% of real links cited on Wikipedia were flagged. Training now also uses about 5,000 links cited in other random Wikipedia articles (`python scripts/download_eval_feeds.py --only wikipedia-train`, saved to `data/training/legit_deep_links.csv`), split by domain like every other row. No domain is shared with the Wikipedia evaluation set. This cut Wikipedia false alarms to 8.5% and real sign-in pages to 1 of 101. The cost is a few points of recall on new phishing (PhishTank 2026: 80% → 76%). The test split now also contains these realistic links, so its numbers are not directly comparable with earlier runs. Without the file, training uses the main dataset only.
 
+**Learning from reviews.** When people mark results as "It's phishing" or "It's safe", those answers can re-tune the fixed weights for page, redirect and website-age clues: `python scripts/learn_expert_weights.py`. It needs at least 30 reviewed scans (10 of each answer), moves a weight only when the reviews give consistent evidence, and the new weights are used only if they predict reviews on held-out websites better than the current ones. The running dashboard picks them up without a restart.
+
 Displayed scores are kept between 1% and 99%: no automated check is ever certain, so a safe result never claims 0% risk.
 
 Without the optional ML dependencies the engine falls back to the rule score and its 35/70 thresholds.
@@ -253,6 +255,7 @@ NexusSentinel/
 │   ├── graph.py
 │   ├── feedback.py
 │   ├── reports.py
+│   ├── weight_learning.py    # expert weights learned from reviews
 │   ├── infrastructure.py
 │   ├── jobs.py
 │   ├── live_checks.py
