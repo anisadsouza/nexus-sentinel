@@ -14,7 +14,7 @@ import sqlite3
 import threading
 from typing import Iterator
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
@@ -132,6 +132,26 @@ CREATE TABLE IF NOT EXISTS feed_runs (
     error TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_feed_runs ON feed_runs(source, id);
+
+-- Alerts and the watchlist (schema v6). dedupe_key stops repeat alerts.
+CREATE TABLE IF NOT EXISTS alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    severity TEXT NOT NULL,               -- info | warning | high
+    title TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    dedupe_key TEXT NOT NULL UNIQUE,
+    read INTEGER NOT NULL DEFAULT 0,
+    delivered INTEGER NOT NULL DEFAULT 0  -- webhook: 0 not sent, 1 ok, -1 failed
+);
+CREATE INDEX IF NOT EXISTS idx_alerts_read ON alerts(read, id);
+CREATE TABLE IF NOT EXISTS watchlist (
+    domain TEXT PRIMARY KEY,
+    added_at TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT ''
+);
 """
 
 

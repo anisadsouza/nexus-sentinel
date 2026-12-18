@@ -12,6 +12,7 @@ from typing import Callable
 from dataclasses import replace
 
 from nexus_sentinel import risk_engine
+from nexus_sentinel.alerts import AlertManager
 from nexus_sentinel.detector import analyze_url_with_live_checks
 from nexus_sentinel.feedback import FeedbackStore
 from nexus_sentinel.feeds import FeedManager
@@ -67,6 +68,7 @@ class AnalysisService:
         self._graph = RelationshipGraph(self._store)
         self._feedback = FeedbackStore(self._store)
         self.feeds = FeedManager(self._store)
+        self.alerts = AlertManager(self)
 
     @property
     def store(self) -> Store:
@@ -79,10 +81,6 @@ class AnalysisService:
     @property
     def feedback(self) -> FeedbackStore:
         return self._feedback
-
-    @property
-    def store(self) -> Store:
-        return self._store
 
     @property
     def has_live_fetcher(self) -> bool:
@@ -131,6 +129,10 @@ class AnalysisService:
         with self._lock:
             self._records.extend(slim)
             self._group_counts.update(record.similar_group_id for record in slim)
+        try:
+            self.alerts.on_records_saved(records)
+        except Exception:  # alerting must never break saving a scan
+            pass
 
     def list_similar_groups(
         self, records: list[AnalysisRecord] | None = None

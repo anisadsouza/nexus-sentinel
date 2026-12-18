@@ -231,7 +231,7 @@ class MigrationAndApiTests(unittest.TestCase):
             conn.close()
 
             store = Store(path)
-            self.assertEqual(store.query_one("SELECT version FROM schema_version")["version"], 5)
+            self.assertEqual(store.query_one("SELECT version FROM schema_version")["version"], 6)
             kinds = {row["kind"] for row in store.query("SELECT kind FROM observations WHERE domain = 'old.top'")}
             self.assertIn("ip", kinds)
             self.assertIn("tls_certificate", kinds)

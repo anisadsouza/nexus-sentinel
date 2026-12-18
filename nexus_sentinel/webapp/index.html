@@ -80,6 +80,9 @@
         <button type="button" class="workspace-tab" data-panel-target="feedback-panel">
           Reviews
         </button>
+        <button type="button" class="workspace-tab" data-panel-target="alerts-panel">
+          Alerts <span id="alerts-badge" class="tab-badge" hidden></span>
+        </button>
         <button type="button" class="workspace-tab" data-panel-target="tips-panel">
           Tips
         </button>
@@ -245,6 +248,25 @@
         </section>
       </section>
 
+      <section id="alerts-panel" class="workspace-panel" hidden>
+        <div class="panel-head">
+          <div>
+            <p class="section-kicker">Alerts</p>
+            <h2>Things that need your attention</h2>
+            <p class="panel-copy">
+              Nexus Sentinel tells you here when a website you watch changes, a confirmed phishing site comes back,
+              a phishing campaign grows, or a public phishing list mentions a link we called safe.
+            </p>
+          </div>
+        </div>
+        <section id="alerts-results" aria-live="polite">
+          <article class="empty-state-card compact-empty-state">
+            <p class="section-kicker">Alerts</p>
+            <p class="empty-state-copy">Open this tab to load alerts.</p>
+          </article>
+        </section>
+      </section>
+
       <section id="tips-panel" class="workspace-panel" hidden>
         <div class="panel-head">
           <div>
@@ -266,5 +288,6 @@
 
     <script src="/app.js"></script>
     <script src="/campaigns.js"></script>
+    <script src="/alerts.js"></script>
   </body>
 </html>

@@ -94,6 +94,8 @@ class DashboardApp:
             return self._file_response(
                 start_response, "campaigns.js", "application/javascript"
             )
+        if path == "/alerts.js":
+            return self._file_response(start_response, "alerts.js", "application/javascript")
         if path == "/styles.css":
             return self._file_response(start_response, "styles.css", "text/css")
         if path == "/api/analyze":
@@ -108,8 +110,10 @@ class DashboardApp:
             feeds = self._service.feeds
             return self._json_response(start_response, 200, {"feeds": feeds.status(), "matches": feeds.scan_matches(limit=100)})
         if path == "/api/feeds/refresh" and method == "POST":
-            started = self._service.feeds.refresh_in_background()
+            started = self._service.feeds.refresh_in_background(on_refresh=self._service.alerts.on_feed_refresh)
             return self._json_response(start_response, 202 if started else 409, {"started": started, "feeds": self._service.feeds.status()})
+        if path.startswith(("/api/alerts", "/api/watchlist")):
+            return self._handle_alerts(environ, start_response, path, method)
         if path.startswith("/api/stix/") and method == "GET":
             return self._handle_stix(environ, start_response, path)
         if path == "/api/feedback" or path.startswith("/api/feedback/"):
@@ -281,6 +285,47 @@ class DashboardApp:
             )
             return body
         return self._json_response(start_response, 404, {"error": "Not found"})
+
+    def _handle_alerts(self, environ: dict, start_response, path: str, method: str) -> list[bytes]:
+        alerts = self._service.alerts
+        if path == "/api/alerts" and method == "GET":
+            query = parse_qs(environ.get("QUERY_STRING", ""))
+            unread_only = (query.get("unread") or [""])[0] == "1"
+            return self._json_response(
+                start_response,
+                200,
+                {
+                    "alerts": alerts.list(limit=200, unread_only=unread_only),
+                    "unread": alerts.unread_count(),
+                    "watchlist": alerts.watchlist(),
+                    "webhook": bool(alerts.webhook_url),
+                },
+            )
+        if path == "/api/alerts/read" and method == "POST":
+            try:
+                payload = self._read_json_body(environ)
+            except ValueError as error:
+                return self._json_response(start_response, 400, {"error": str(error)})
+            raw_id = payload.get("id")
+            if raw_id is not None and (isinstance(raw_id, bool) or not isinstance(raw_id, int)):
+                return self._json_response(start_response, 400, {"error": "id must be a number."})
+            changed = alerts.mark_read(raw_id)
+            return self._json_response(start_response, 200, {"changed": changed, "unread": alerts.unread_count()})
+        if path == "/api/watchlist" and method == "POST":
+            try:
+                payload = self._read_json_body(environ)
+                entry = alerts.watch(str(payload.get("domain", "")), str(payload.get("note", "")))
+            except ValueError as error:
+                return self._json_response(start_response, 400, {"error": str(error)})
+            return self._json_response(start_response, 201, {"watch": entry, "watchlist": alerts.watchlist()})
+        if path == "/api/watchlist/remove" and method == "POST":
+            try:
+                payload = self._read_json_body(environ)
+            except ValueError as error:
+                return self._json_response(start_response, 400, {"error": str(error)})
+            removed = alerts.unwatch(str(payload.get("domain", "")))
+            return self._json_response(start_response, 200 if removed else 404, {"removed": removed, "watchlist": alerts.watchlist()})
+        return self._json_response(start_response, 404, {"error": "Not found."})
 
     def _handle_feedback(self, environ: dict, start_response, path: str, method: str) -> list[bytes]:
         feedback = self._service.feedback
@@ -550,7 +595,10 @@ def main() -> None:
     )
     # Threat feeds refresh in the background (NEXUS_SENTINEL_FEEDS=off to disable).
     if os.environ.get("NEXUS_SENTINEL_FEEDS", "on").strip().lower() not in ("off", "0", "false"):
-        app._service.feeds.start_scheduler()
+        app._service.feeds.start_scheduler(on_refresh=app._service.alerts.on_feed_refresh)
+    # Periodic alert checks: campaigns, stale feeds, drift (NEXUS_SENTINEL_ALERTS=off to disable).
+    if os.environ.get("NEXUS_SENTINEL_ALERTS", "on").strip().lower() not in ("off", "0", "false"):
+        app._service.alerts.start_scheduler()
     host, port = _pick_available_address(DEFAULT_HOST, DEFAULT_PORT)
     with make_server(host, port, app, server_class=_ThreadingWSGIServer) as server:
         print(f"Nexus Sentinel dashboard running on http://{host}:{port}")

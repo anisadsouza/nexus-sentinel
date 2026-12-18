@@ -1922,3 +1922,21 @@ select, .analyst-scope {
   .analyst-form > * { flex: 1 1 100%; }
   .analyst-form .analyst-button { flex: 1 1 40%; }
 }
+
+/* Alerts tab (batch 6) */
+.tab-badge {
+  display: inline-block; min-width: 20px; padding: 1px 6px; margin-left: 6px; border-radius: 999px;
+  background: var(--danger); color: #fff; font-size: 12px; font-weight: 700; line-height: 18px; text-align: center;
+}
+.alert-section-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.alert-list, .watch-list { list-style: none; margin: 0; padding: 0; }
+.alert-item { padding: 12px 0; border-top: 1px solid var(--border); }
+.alert-item.is-unread { border-left: 3px solid var(--accent); padding-left: 12px; }
+.alert-item-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.alert-item p { margin: 6px 0; color: var(--factor-text); }
+.alert-time { margin-left: auto; font-size: 13px; }
+.watch-list li { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--border); }
+.watch-list li .watch-remove { margin-left: auto; }
+#watch-form input { flex: 1 1 200px; }
+.tab-badge[hidden] { display: none; }
+#alerts-results .batch-table-wrap + h4 { margin-top: 22px; }

@@ -177,6 +177,8 @@ Already working:
 - downloadable CSV and JSON reports
 - campaigns with priority, status and evidence-weighted links
 - analyst feedback: confirm or correct a verdict per URL or domain; the label overrides later scans and is exported for retraining (Feedback tab)
+- public phishing lists (OpenPhish, PhishTank) downloaded every 6 hours; a listing is one clue, not an automatic verdict, and out-of-date lists are ignored
+- alerts (Alerts tab, optional signed webhook): watched websites changing, confirmed phishing sites back online, growing campaigns, feed problems, safe-judged links that appear on a list, and drift in recent scans
 - STIX 2.1 export for other security tools (`/api/stix/feed`, `/api/stix/domain/<domain>`, `/api/stix/campaign/<id>`; validated with the OASIS validator)
 - investigation reports for a domain or campaign (`/reports/domain/<domain>`, `/reports/campaign/<id>`, also as JSON or Markdown)
 - UI explanations and safety tips
@@ -220,11 +222,14 @@ The dashboard runs on `http://127.0.0.1:9010` by default and will try the next a
 
    Open the address it prints (normally `http://127.0.0.1:9010`). Without `requirements-ml.txt` the dashboard still works, with rule scoring only.
 
-2. **Link Check:** use the *Safe example* and *High-risk example* buttons, or paste `https://paypa1-account-verify.top/signin.php`. Open "How the score was built" to see each piece of evidence. Under it, *Confirm phishing* / *Mark legitimate* records an analyst decision.
+2. **Link Check:** use the *Safe example* and *High-risk example* buttons, or paste `https://paypa1-account-verify.top/signin.php`. "How we got this score" lists the clues; "Technical details" holds the full evidence. Under it, *It's phishing* / *It's safe* records a review.
 3. **Batch:** upload `examples/demo_urls.csv` (real sites plus made-up phishing-style links). Keep **Quick scan** for the demo: live checks would contact the listed sites. Tick *Save results to ThreatLens history* to feed ThreatLens, Campaigns and reports. Watch progress, then filter and export CSV or JSONL.
 4. **ThreatLens:** trends, themes and repeated warning signs across saved scans.
 5. **Campaigns:** campaigns form only from saved live scans that share infrastructure. Use the domain lookup (for example `paypa1-account-verify.top`) for history and the *Investigation report* link (printable page or Markdown).
-6. **Feedback:** the decisions from step 2, agreement with the engine, retract, and the CSV export for retraining.
+6. **Reviews:** the answers from step 2, agreement with the checker, undo, and the CSV export for retraining.
+7. **Alerts:** add a website to the watchlist, see feed status and *Update now*, and any alerts. For a demo without contacting OpenPhish/PhishTank, start with `NEXUS_SENTINEL_FEEDS=off`.
+
+Feed and alert settings: `NEXUS_SENTINEL_FEEDS=off` (no feed downloads), `NEXUS_SENTINEL_FEED_INTERVAL_HOURS` (default 6), `NEXUS_SENTINEL_ALERTS=off` (no periodic checks), `NEXUS_SENTINEL_ALERT_WEBHOOK=https://...` (POST each new alert as JSON; public https addresses only) and `NEXUS_SENTINEL_ALERT_SECRET` (adds an `X-Nexus-Signature: sha256=<HMAC>` header so the receiver can verify it).
 
 For a clean demo that leaves your real history alone, use a separate database: `NEXUS_SENTINEL_DB_PATH=data/demo.db python -m nexus_sentinel.web` (`data/*.db` is gitignored).
 
@@ -265,6 +270,8 @@ NexusSentinel/
 │   ├── feedback.py
 │   ├── reports.py
 │   ├── stix_export.py        # STIX 2.1 bundles
+│   ├── feeds.py              # OpenPhish / PhishTank feeds
+│   ├── alerts.py             # alerts, watchlist, drift, webhook
 │   ├── weight_learning.py    # expert weights learned from reviews
 │   ├── infrastructure.py
 │   ├── jobs.py
@@ -294,6 +301,8 @@ NexusSentinel/
 │   ├── test_domain_intel.py
 │   ├── test_feedback_reports.py
 │   ├── test_stix_export.py
+│   ├── test_feeds.py
+│   ├── test_alerts.py
 │   ├── test_graph.py
 │   ├── test_intel_modules.py
 │   ├── test_jobs.py
