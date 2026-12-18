@@ -891,6 +891,7 @@ function buildThreatLensPanel(summary) {
               </select>
             </label>
             <a class="report-link" href="/api/threatlens/download?range=${encodeURIComponent(currentThreatLensRange)}">Download ThreatLens report</a>
+            <a class="report-link" href="/api/stix/feed?range=${encodeURIComponent(currentThreatLensRange)}" title="Every phishing and suspicious website in this window, as a STIX 2.1 file other security tools can import. Websites marked safe by a reviewer are left out.">Export for security tools (STIX)</a>
           </div>
         </div>
         <p class="helper-copy threatlens-helper">

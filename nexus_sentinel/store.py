@@ -14,7 +14,7 @@ import sqlite3
 import threading
 from typing import Iterator
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
@@ -96,6 +96,13 @@ CREATE TABLE IF NOT EXISTS feedback (
 );
 CREATE INDEX IF NOT EXISTS idx_feedback_url ON feedback(url, active);
 CREATE INDEX IF NOT EXISTS idx_feedback_domain ON feedback(domain, active);
+
+-- STIX 2.1 ids (random UUIDv4, as the spec recommends), created once per
+-- exported object so repeat exports keep the same ids (schema v4).
+CREATE TABLE IF NOT EXISTS stix_ids (
+    key TEXT PRIMARY KEY,
+    stix_id TEXT NOT NULL
+);
 """
 
 

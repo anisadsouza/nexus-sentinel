@@ -136,6 +136,7 @@ function renderCampaignDetail(container, campaign, graph) {
         <div class="report-links">
           <a class="report-link" href="/reports/campaign/${encodeURIComponent(campaign.id)}" target="_blank" rel="noopener">Investigation report</a>
           <a class="report-link" href="/api/reports/campaign/${encodeURIComponent(campaign.id)}?format=md">Markdown</a>
+          <a class="report-link" href="/api/stix/campaign/${encodeURIComponent(campaign.id)}" title="STIX 2.1 file that other security tools can import">For security tools (STIX)</a>
         </div>
       </div>
       <section>
@@ -277,6 +278,7 @@ async function loadDomainHistory(domain, targetId = null) {
         <div class="report-links">
           <a class="report-link" href="/reports/domain/${encodeURIComponent(history.domain)}" target="_blank" rel="noopener">Investigation report</a>
           <a class="report-link" href="/api/reports/domain/${encodeURIComponent(history.domain)}?format=md">Markdown</a>
+          <a class="report-link" href="/api/stix/domain/${encodeURIComponent(history.domain)}" title="STIX 2.1 file that other security tools can import">For security tools (STIX)</a>
         </div>
         <p class="factor-impact">${esc(history.scan_count)} saved scans (${esc(history.live_scan_count)} live) · first seen ${esc(formatTimestamp(history.first_seen))} · latest verdict ${esc(history.latest_classification)}${history.campaign_id ? ` · part of ${esc(history.campaign_id)}` : ""}</p>
         <section><p class="section-kicker">Observed infrastructure</p><div class="fact-grid">${valueRows || '<p class="content-note">No live infrastructure recorded yet.</p>'}</div></section>
