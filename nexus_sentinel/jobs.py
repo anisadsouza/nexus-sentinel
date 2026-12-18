@@ -267,12 +267,16 @@ class JobManager:
                 )
                 if save:
                     saved_records.append(record)
+            # History rows commit in the same transaction as the job progress,
+            # so a crash can never mark items done without saving them.
+            if saved_records:
+                self._store.insert_scans([record.to_dict() for record in saved_records], conn=conn)
             conn.execute(
                 "UPDATE jobs SET completed = completed + ?, failed = failed + ?, updated_at = ? WHERE id = ?",
                 (done, failed, _now(), job_id),
             )
         if saved_records:
-            self._service.save_records(saved_records)
+            self._service.remember_records(saved_records)
 
     def _resume_interrupted_jobs(self) -> None:
         for row in self._store.query(

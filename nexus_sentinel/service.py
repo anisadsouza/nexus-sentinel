@@ -96,6 +96,11 @@ class AnalysisService:
             return
         with self._lock:
             self._store.insert_scans([record.to_dict() for record in records])
+            self.remember_records(records)
+
+    def remember_records(self, records: list[AnalysisRecord]) -> None:
+        """Add already-persisted records to the in-memory history view."""
+        with self._lock:
             self._records.extend(records)
             self._group_counts.update(record.similar_group_id for record in records)
 

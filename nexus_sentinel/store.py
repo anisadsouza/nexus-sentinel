@@ -126,7 +126,9 @@ class Store:
         row = self.query_one("SELECT COUNT(*) AS n FROM scans")
         return int(row["n"]) if row else 0
 
-    def insert_scans(self, records: list[dict[str, object]]) -> None:
+    def insert_scans(self, records: list[dict[str, object]], conn: sqlite3.Connection | None = None) -> None:
+        """Insert scan records. Pass `conn` to join a transaction that is
+        already open (so job results and history commit atomically)."""
         if not records:
             return
         rows = []
@@ -143,12 +145,15 @@ class Store:
                     json.dumps(record),
                 )
             )
-        with self.transaction() as conn:
-            conn.executemany(
-                "INSERT INTO scans(url, hostname, registered_domain, analyzed_at, risk_score, classification, record_json)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                rows,
-            )
+        sql = (
+            "INSERT INTO scans(url, hostname, registered_domain, analyzed_at, risk_score, classification, record_json)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)"
+        )
+        if conn is not None:
+            conn.executemany(sql, rows)
+            return
+        with self.transaction() as own_conn:
+            own_conn.executemany(sql, rows)
 
     def load_scan_dicts(self) -> list[dict[str, object]]:
         return [json.loads(row["record_json"]) for row in self.query("SELECT record_json FROM scans ORDER BY id")]
