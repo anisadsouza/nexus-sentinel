@@ -55,6 +55,10 @@ class ImpersonationTests(unittest.TestCase):
         self.assertTrue(any("paypal impersonation" in factor for factor in result.risk_factors))
         self.assertEqual(result.extracted_features["registered_domain"], "secure-verify.top")
 
+    def test_lookalike_domain_alone_is_at_least_suspicious(self) -> None:
+        result = analyze_url("https://paypa1.com")
+        self.assertIn(result.classification, {"suspicious", "phishing"})
+
 
 if __name__ == "__main__":
     unittest.main()

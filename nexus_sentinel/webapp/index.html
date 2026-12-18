@@ -46,8 +46,8 @@
           </article>
           <article class="hero-pillar">
             <p class="section-kicker">Batch</p>
-            <p class="hero-pillar-value">CSV triage up to 100 links</p>
-            <p class="hero-pillar-copy">Sort, filter, and export a suspicious-link list in one pass.</p>
+            <p class="hero-pillar-value">Background CSV jobs up to 100,000 links</p>
+            <p class="hero-pillar-copy">Live progress, cancel and resume, filter, sort, and full export.</p>
           </article>
           <article class="hero-pillar">
             <p class="section-kicker">Model</p>
@@ -141,7 +141,7 @@
             <p class="section-kicker">Batch Upload</p>
             <h2>Analyze a CSV of URLs</h2>
             <p class="panel-copy">
-              Upload up to 100 links from logs, reports, or email exports.
+              Upload links from logs, reports, or email exports. Large files run as background jobs with live progress, so you can leave and come back.
             </p>
           </div>
         </div>
@@ -156,10 +156,26 @@
               Use sample CSV
             </button>
           </div>
-          <p class="helper-copy">
-            Upload up to 100 links. Exported results include the verdict, score, and top reason for each row.
+          <fieldset class="batch-mode-group">
+            <legend class="fact-label">Scan depth</legend>
+            <label class="batch-mode-option">
+              <input type="radio" name="batch-mode" value="quick" checked>
+              <span><strong>Quick scan</strong> · URL, impersonation and AI checks. Fast, suits very large lists.</span>
+            </label>
+            <label class="batch-mode-option">
+              <input type="radio" name="batch-mode" value="live">
+              <span><strong>Live checks</strong> · also visits each page and follows redirects. Much slower.</span>
+            </label>
+          </fieldset>
+          <label class="batch-mode-option">
+            <input id="batch-save-history" type="checkbox">
+            <span>Save results to ThreatLens history</span>
+          </label>
+          <p id="batch-limit-copy" class="helper-copy">
+            Quick scan: up to 100,000 links. Live checks: up to 2,000 links. Duplicate links are removed automatically.
           </p>
           <p id="batch-message" class="form-message muted"></p>
+          <div id="batch-jobs" class="batch-jobs"></div>
         </section>
 
         <section id="batch-results" class="batch-results-panel" aria-live="polite">

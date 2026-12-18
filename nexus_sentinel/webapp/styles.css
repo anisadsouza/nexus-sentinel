@@ -1644,3 +1644,94 @@ button:disabled {
     min-width: 560px;
   }
 }
+
+/* ---- Background batch jobs ---- */
+.batch-mode-group {
+  margin: 16px 0 8px;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.batch-mode-option {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  color: var(--factor-text);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.batch-mode-option input {
+  margin-top: 4px;
+  accent-color: var(--accent);
+}
+
+.job-progress-card {
+  padding: 20px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow-soft);
+  display: grid;
+  gap: 14px;
+}
+
+.job-progress-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.job-progress-track {
+  height: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.job-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 0.4s ease;
+}
+
+.batch-jobs:not(:empty) {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.job-list {
+  display: grid;
+  gap: 8px;
+}
+
+.job-list-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.job-list-row .factor-title,
+.job-list-row .factor-impact {
+  margin-bottom: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .job-progress-head,
+  .job-list-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

@@ -21,6 +21,12 @@ let currentSingleResult = null;
 let batchFilterValue = "all";
 let batchSortValue = "score_desc";
 let currentThreatLensRange = "all";
+const ACTIVE_JOB_KEY = "nexus-sentinel-active-job";
+const JOB_PAGE_SIZE = 500;
+const batchSaveInput = document.getElementById("batch-save-history");
+const batchJobsList = document.getElementById("batch-jobs");
+let currentJob = null;
+let jobPollTimer = null;
 
 applyTheme(loadThemePreference());
 
@@ -37,6 +43,8 @@ function esc(value) {
 }
 loadModelReport();
 loadThreatLens();
+loadRecentJobs();
+resumeActiveJob();
 
 themeToggle.addEventListener("click", () => {
   const nextTheme = document.body.dataset.theme === "dark" ? "light" : "dark";
@@ -127,44 +135,267 @@ batchAnalyzeButton.addEventListener("click", async () => {
     return;
   }
 
+  const modeInput = document.querySelector('input[name="batch-mode"]:checked');
+  const mode = modeInput ? modeInput.value : "quick";
   setBatchButtonState(true);
-  batchMessage.textContent = "Batch analysis in progress.";
+  batchMessage.textContent = "Uploading the file and creating a background job.";
   batchMessage.className = "form-message muted";
-  batchResults.innerHTML = buildEmptyStateCard(
-    "Batch",
-    "Reviewing uploaded links",
-    "Checking each row and preparing the table view."
-  );
 
   try {
     const csvText = await file.text();
-    const response = await fetch("/api/analyze-batch", {
+    const response = await fetch("/api/jobs", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
         csv_text: csvText,
+        mode,
+        private: !(batchSaveInput && batchSaveInput.checked),
+        source_name: file.name,
       }),
     });
     const data = await response.json();
 
     if (!response.ok) {
-      throw new Error(data.error || "Batch analysis failed.");
+      throw new Error(data.error || "The batch job could not be created.");
     }
 
-    renderBatchResults(data);
-    loadThreatLens();
-    batchMessage.textContent = `Batch complete. ${data.summary.total_urls} links analyzed.`;
-    batchMessage.className = "form-message success";
+    const duplicates = data.job.duplicates_removed || 0;
+    batchMessage.textContent = `Job started for ${data.job.total.toLocaleString()} unique links${duplicates ? ` (${duplicates.toLocaleString()} duplicates removed)` : ""}. You can leave this page and come back.`;
+    batchMessage.className = "form-message muted";
+    startTrackingJob(data.job);
   } catch (error) {
     batchMessage.textContent = error.message;
     batchMessage.className = "form-message error";
-    batchResults.innerHTML = `<p class="error">${esc(error.message)}</p>`;
-  } finally {
     setBatchButtonState(false);
   }
 });
+
+function startTrackingJob(job) {
+  currentJob = job;
+  window.localStorage.setItem(ACTIVE_JOB_KEY, job.id);
+  setBatchButtonState(true);
+  renderJobProgress(job);
+  scheduleJobPoll();
+}
+
+function scheduleJobPoll() {
+  window.clearTimeout(jobPollTimer);
+  jobPollTimer = window.setTimeout(pollJob, 1200);
+}
+
+async function pollJob() {
+  if (!currentJob) {
+    return;
+  }
+  try {
+    const response = await fetch(`/api/jobs/${encodeURIComponent(currentJob.id)}`);
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error || "Could not read job progress.");
+    }
+    currentJob = data.job;
+    if (["queued", "running", "cancelling"].includes(currentJob.status)) {
+      renderJobProgress(currentJob);
+      scheduleJobPoll();
+      return;
+    }
+    await finishJob(currentJob);
+  } catch (error) {
+    batchMessage.textContent = `${error.message} Retrying…`;
+    batchMessage.className = "form-message error";
+    jobPollTimer = window.setTimeout(pollJob, 4000);
+  }
+}
+
+async function finishJob(job) {
+  window.localStorage.removeItem(ACTIVE_JOB_KEY);
+  setBatchButtonState(false);
+  const statusCopy = {
+    completed: "Batch complete.",
+    cancelled: "Batch cancelled. Results processed before cancelling are kept.",
+    failed: `Batch failed: ${job.error || "unknown error"}.`,
+  }[job.status] || "Batch finished.";
+  batchMessage.textContent = `${statusCopy} ${job.completed.toLocaleString()} analyzed${job.failed ? `, ${job.failed.toLocaleString()} could not be analyzed` : ""}.`;
+  batchMessage.className = job.status === "completed" ? "form-message success" : "form-message muted";
+  if (job.processed > 0) {
+    await loadJobResults();
+  } else {
+    batchResults.innerHTML = buildEmptyStateCard("Batch", "No results", "The job finished before any links were analyzed.");
+  }
+  if (job.save_to_history) {
+    loadThreatLens();
+  }
+  loadRecentJobs();
+}
+
+async function loadJobResults() {
+  if (!currentJob) {
+    return;
+  }
+  const params = new URLSearchParams({
+    limit: String(JOB_PAGE_SIZE),
+    sort: batchSortValue,
+  });
+  if (batchFilterValue !== "all") {
+    params.set("classification", batchFilterValue);
+  }
+  const response = await fetch(`/api/jobs/${encodeURIComponent(currentJob.id)}/results?${params}`);
+  const data = await response.json();
+  if (!response.ok) {
+    batchResults.innerHTML = `<p class="error">${esc(data.error || "Could not load results.")}</p>`;
+    return;
+  }
+  currentBatchData = {
+    jobId: currentJob.id,
+    job: currentJob,
+    summary: currentJob.summary || {},
+    results: Array.isArray(data.results) ? data.results : [],
+    totalMatching: data.total_matching || 0,
+  };
+  renderBatchWorkspace();
+}
+
+function renderJobProgress(job) {
+  const pct = Math.max(0, Math.min(100, Number(job.progress_pct || 0)));
+  const eta = job.eta_seconds != null ? formatDuration(job.eta_seconds) : "estimating…";
+  const rate = job.rate_per_second != null ? `${job.rate_per_second} links/s` : "starting…";
+  const summary = job.summary || {};
+  batchResults.innerHTML = `
+    <article class="job-progress-card">
+      <div class="job-progress-head">
+        <div>
+          <p class="section-kicker">Background job · ${esc(job.mode === "live" ? "Live checks" : "Quick scan")}</p>
+          <h3 class="empty-state-title">${esc(job.source_name || "Uploaded CSV")}</h3>
+          <p class="factor-impact">${esc(sentenceCase(job.status))} · ${job.processed.toLocaleString()} of ${job.total.toLocaleString()} processed · ${esc(rate)} · ETA ${esc(eta)}</p>
+        </div>
+        <button id="job-cancel-button" type="button" class="secondary" ${job.status === "cancelling" ? "disabled" : ""}>
+          ${job.status === "cancelling" ? "Cancelling…" : "Cancel job"}
+        </button>
+      </div>
+      <div class="job-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">
+        <div class="job-progress-fill" style="width: ${pct}%"></div>
+      </div>
+      <div class="meta-strip">
+        <span class="meta-pill">${pct.toFixed(1)}%</span>
+        <span class="meta-pill">${(summary.phishing || 0).toLocaleString()} phishing</span>
+        <span class="meta-pill">${(summary.suspicious || 0).toLocaleString()} suspicious</span>
+        <span class="meta-pill">${(summary.safe || 0).toLocaleString()} safe</span>
+        <span class="meta-pill">${(job.failed || 0).toLocaleString()} failed</span>
+      </div>
+    </article>
+  `;
+  const cancelButton = document.getElementById("job-cancel-button");
+  if (cancelButton) {
+    cancelButton.addEventListener("click", cancelCurrentJob);
+  }
+}
+
+async function cancelCurrentJob() {
+  if (!currentJob) {
+    return;
+  }
+  const response = await fetch(`/api/jobs/${encodeURIComponent(currentJob.id)}/cancel`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  const data = await response.json();
+  if (response.ok && data.job) {
+    currentJob = data.job;
+    renderJobProgress(currentJob);
+    scheduleJobPoll();
+  }
+}
+
+async function resumeActiveJob() {
+  const jobId = window.localStorage.getItem(ACTIVE_JOB_KEY);
+  if (jobId) {
+    await openJob(jobId);
+  }
+}
+
+async function openJob(jobId) {
+  try {
+    const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
+    const data = await response.json();
+    if (!response.ok) {
+      window.localStorage.removeItem(ACTIVE_JOB_KEY);
+      return;
+    }
+    currentJob = data.job;
+    if (["queued", "running", "cancelling"].includes(currentJob.status)) {
+      startTrackingJob(currentJob);
+    } else {
+      await loadJobResults();
+    }
+  } catch (_error) {
+    window.localStorage.removeItem(ACTIVE_JOB_KEY);
+  }
+}
+
+async function loadRecentJobs() {
+  if (!batchJobsList) {
+    return;
+  }
+  try {
+    const response = await fetch("/api/jobs");
+    const data = await response.json();
+    if (!response.ok) {
+      return;
+    }
+    const limits = data.limits || {};
+    const limitCopy = document.getElementById("batch-limit-copy");
+    if (limitCopy && limits.quick_max_urls) {
+      limitCopy.textContent = `Quick scan: up to ${Number(limits.quick_max_urls).toLocaleString()} links (URL, impersonation and AI checks). Live checks: up to ${Number(limits.live_max_urls).toLocaleString()} links (also visits each page, so it is much slower).`;
+    }
+    const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+    if (!jobs.length) {
+      batchJobsList.innerHTML = "";
+      return;
+    }
+    batchJobsList.innerHTML = `
+      <p class="section-kicker">Recent jobs</p>
+      <div class="job-list">
+        ${jobs
+          .slice(0, 8)
+          .map(
+            (job) => `
+              <div class="job-list-row">
+                <div>
+                  <p class="factor-title">${esc(job.source_name || job.id)}</p>
+                  <p class="factor-impact">${esc(formatTimestamp(job.created_at))} · ${esc(job.mode)} · ${job.processed.toLocaleString()}/${job.total.toLocaleString()} · ${esc(job.status)}</p>
+                </div>
+                <button type="button" class="secondary job-open-button" data-job-id="${esc(job.id)}">Open</button>
+              </div>
+            `
+          )
+          .join("")}
+      </div>
+    `;
+    batchJobsList.querySelectorAll(".job-open-button").forEach((button) => {
+      button.addEventListener("click", () => {
+        batchFilterValue = "all";
+        openJob(button.dataset.jobId);
+      });
+    });
+  } catch (_error) {
+    // Recent jobs are a convenience; ignore failures.
+  }
+}
+
+function formatDuration(totalSeconds) {
+  const seconds = Math.max(0, Math.round(Number(totalSeconds) || 0));
+  if (seconds < 60) {
+    return `${seconds}s`;
+  }
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) {
+    return `${minutes}m ${seconds % 60}s`;
+  }
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
 
 batchSampleButton.addEventListener("click", () => {
   const sampleCsv = [
@@ -349,7 +580,8 @@ function renderBatchWorkspace() {
   const summary = currentBatchData.summary || {};
   const results = getFilteredBatchResults();
   const visibleCount = results.length;
-  const totalCount = currentBatchData.results.length;
+  const isJob = Boolean(currentBatchData.jobId);
+  const totalCount = isJob ? currentBatchData.totalMatching : currentBatchData.results.length;
   const filterLabel = humanBatchFilter(batchFilterValue);
 
   batchResults.innerHTML = `
@@ -357,7 +589,7 @@ function renderBatchWorkspace() {
       <div>
         <p class="section-kicker">Batch Results</p>
         <h2>CSV analysis results</h2>
-        <p class="panel-copy">Showing ${visibleCount} of ${totalCount} result${totalCount === 1 ? "" : "s"}${batchFilterValue === "all" ? "" : ` for ${filterLabel.toLowerCase()}`}. Open any row for the full explanation.</p>
+        <p class="panel-copy">Showing ${visibleCount.toLocaleString()} of ${totalCount.toLocaleString()} result${totalCount === 1 ? "" : "s"}${batchFilterValue === "all" ? "" : ` for ${filterLabel.toLowerCase()}`}. ${isJob && totalCount > visibleCount ? "Download the full results below. " : ""}Open any row for the full explanation.</p>
       </div>
       <div class="meta-strip">
         <span class="meta-pill">${summary.total_urls || currentBatchData.results.length} scanned</span>
@@ -380,6 +612,7 @@ function renderBatchWorkspace() {
           <option value="phishing">Likely phishing</option>
           <option value="suspicious">Use caution</option>
           <option value="safe">Looks safe</option>
+          ${isJob ? '<option value="failed">Could not analyze</option>' : ""}
         </select>
       </label>
       <label class="batch-control">
@@ -392,6 +625,7 @@ function renderBatchWorkspace() {
         </select>
       </label>
       <button id="batch-export-button" type="button" class="secondary">Download CSV</button>
+      ${isJob ? '<button id="batch-export-jsonl-button" type="button" class="secondary">Download JSON lines</button>' : ""}
     </div>
     <div class="batch-table-wrap">
       <table class="batch-table">
@@ -412,13 +646,13 @@ function renderBatchWorkspace() {
                   <td class="batch-url-cell" title="${esc(item.url)}">
                     <div class="batch-url-block">
                       <span class="batch-url-primary">${esc(item.url)}</span>
-                      <span class="batch-url-secondary">${esc(topRuleReason(item.score_breakdown))}</span>
+                      <span class="batch-url-secondary">${esc(item.error || topRuleReason(item.score_breakdown))}</span>
                     </div>
                   </td>
-                  <td><span class="risk-pill ${statusClass(item.classification)}">${sentenceCase(item.classification)}</span></td>
-                  <td><span class="batch-score-value">${item.risk_score}/100</span></td>
+                  <td><span class="risk-pill ${statusClass(item.classification)}">${item.classification ? sentenceCase(item.classification) : "Failed"}</span></td>
+                  <td><span class="batch-score-value">${item.risk_score ?? "—"}${item.risk_score == null ? "" : "/100"}</span></td>
                   <td>${formatModelRisk(item.ml_analysis)}</td>
-                  <td>${item.similar_group_size} similar</td>
+                  <td>${item.similar_group_size ?? 0} similar</td>
                 </tr>
                 <tr class="batch-row-detail">
                   <td colspan="5">
@@ -895,7 +1129,7 @@ function setAnalyzeButtonState(isLoading) {
 
 function setBatchButtonState(isLoading) {
   batchAnalyzeButton.disabled = isLoading;
-  batchAnalyzeButton.textContent = isLoading ? "Analyzing CSV..." : "Analyze CSV";
+  batchAnalyzeButton.textContent = isLoading ? "Job running…" : "Analyze CSV";
 }
 
 function prepareUrl(rawValue) {
@@ -1760,6 +1994,10 @@ function bindBatchControls() {
     filter.value = batchFilterValue;
     filter.addEventListener("change", () => {
       batchFilterValue = filter.value;
+      if (currentBatchData && currentBatchData.jobId) {
+        loadJobResults();
+        return;
+      }
       renderBatchWorkspace();
     });
   }
@@ -1768,13 +2006,41 @@ function bindBatchControls() {
     sort.value = batchSortValue;
     sort.addEventListener("change", () => {
       batchSortValue = sort.value;
+      if (currentBatchData && currentBatchData.jobId) {
+        loadJobResults();
+        return;
+      }
       renderBatchWorkspace();
     });
   }
 
   if (exportButton) {
-    exportButton.addEventListener("click", downloadBatchCsv);
+    exportButton.addEventListener("click", () => {
+      if (currentBatchData && currentBatchData.jobId) {
+        downloadJobResults("csv");
+        return;
+      }
+      downloadBatchCsv();
+    });
   }
+  const jsonlButton = document.getElementById("batch-export-jsonl-button");
+  if (jsonlButton) {
+    jsonlButton.addEventListener("click", () => downloadJobResults("jsonl"));
+  }
+}
+
+function downloadJobResults(format) {
+  if (!currentBatchData || !currentBatchData.jobId) {
+    return;
+  }
+  // The server streams the full result set, so large jobs never need to
+  // fit in the browser.
+  const link = document.createElement("a");
+  link.href = `/api/jobs/${encodeURIComponent(currentBatchData.jobId)}/download?format=${format}`;
+  link.download = "";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
 }
 
 function getFilteredBatchResults() {
@@ -1784,8 +2050,14 @@ function getFilteredBatchResults() {
 
   let results = currentBatchData.results.slice();
 
-  if (batchFilterValue !== "all") {
+  if (batchFilterValue === "failed") {
+    results = results.filter((item) => !item.classification);
+  } else if (batchFilterValue !== "all") {
     results = results.filter((item) => item.classification === batchFilterValue);
+  }
+
+  if (currentBatchData.jobId) {
+    return results; // filtered and ordered by the server
   }
 
   results.sort((left, right) => {
@@ -1810,6 +2082,7 @@ function buildBatchSummaryCards(summary) {
     ["Likely phishing", summary.phishing || 0],
     ["Use caution", summary.suspicious || 0],
     ["Looks safe", summary.safe || 0],
+    ...(summary.failed ? [["Could not analyze", summary.failed]] : []),
   ];
 
   return items
@@ -1824,7 +2097,8 @@ function buildBatchSummaryCards(summary) {
     .join("");
 }
 
-function buildBatchInsights(results) {
+function buildBatchInsights(allResults) {
+  const results = allResults.filter((item) => item.risk_score != null);
   if (!results.length) {
     return "";
   }
@@ -1850,7 +2124,7 @@ function buildBatchInsights(results) {
         <div class="batch-insight-card">
           <p class="fact-label">${esc(label)}</p>
           <p class="batch-insight-value">${esc(value)}</p>
-          <p class="factor-impact">${detail}</p>
+          <p class="factor-impact">${esc(detail)}</p>
         </div>
       `
     )
