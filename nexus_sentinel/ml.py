@@ -265,7 +265,10 @@ def get_model_report() -> dict[str, object]:
                 "dataset_count": len(dataset_paths),
                 "training_samples": sum(int(item["samples"]) for item in sizes.values()),
                 "calibration_method": "logistic fusion fitted on the validation split",
-                "decision_thresholds": dict(report.get("fusion", {}).get("thresholds", {})),
+                "decision_thresholds": {
+                    "safe": report.get("fusion", {}).get("thresholds", {}).get("suspicious"),
+                    "phishing": report.get("fusion", {}).get("thresholds", {}).get("phishing"),
+                },
                 # Summary in the shape the dashboard expects: the untouched test split.
                 "evaluation": {
                     "precision": suspicious.get("precision"),

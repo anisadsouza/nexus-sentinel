@@ -397,6 +397,9 @@ def _compact_record(record: AnalysisRecord) -> dict[str, object]:
     features = dict(payload.get("extracted_features") or {})
     features.pop("domain_profile", None)
     payload["extracted_features"] = features
+    engine = dict(payload.get("risk_engine") or {})
+    engine.pop("notes", None)
+    payload["risk_engine"] = engine
     return payload
 
 
@@ -406,6 +409,9 @@ def _model_probability(record: AnalysisRecord) -> float | None:
 
 
 def _top_reason(record: AnalysisRecord) -> str:
+    strongest = _strongest_engine_reason(record.risk_engine)
+    if strongest:
+        return strongest[:300]
     if not record.score_breakdown:
         return ""
     top = max(record.score_breakdown, key=lambda item: int(item.get("points", 0)))
@@ -421,3 +427,14 @@ def _csv_line(values: list[object]) -> str:
             text = "'" + text
         cells.append('"' + text.replace('"', '""') + '"')
     return ",".join(cells) + "\r\n"
+
+
+def _strongest_engine_reason(engine: dict[str, object]) -> str:
+    """Largest single piece of evidence that raised the fused score."""
+    best: tuple[float, str] | None = None
+    for component in engine.get("components") or []:
+        for item in component.get("items") or []:
+            weight = float(item.get("log_odds") or 0.0)
+            if weight > 0 and (best is None or weight > best[0]):
+                best = (weight, str(item.get("reason") or item.get("label") or ""))
+    return best[1] if best else ""

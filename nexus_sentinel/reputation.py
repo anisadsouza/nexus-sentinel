@@ -23,6 +23,19 @@ from nexus_sentinel.domain_intel import (
 )
 
 POPULAR_LIST_PATH = Path(__file__).resolve().parent / "data" / "popular_domains.txt.gz"
+ABUSED_PLATFORMS_PATH = Path(__file__).resolve().parent / "data" / "abused_platforms.txt"
+
+# Popularity belongs to a site's own pages. On multi-tenant platforms the
+# first label is chosen by the customer, so only the apex, www and these
+# common service labels inherit the registered domain's popularity.
+SERVICE_LABELS = frozenset(
+    {
+        "www", "docs", "developer", "developers", "support", "help", "accounts", "account", "login", "signin",
+        "auth", "id", "sso", "mail", "store", "shop", "blog", "news", "en", "m", "mobile", "app", "my", "portal",
+        "status", "learn", "community", "forum", "forums", "api", "cloud", "console", "dashboard", "pay",
+        "checkout", "secure", "online", "myaccount", "wiki", "web", "about", "careers", "investor", "investors",
+    }
+)
 
 # Hosts and suffixes where any user can publish a page or file.
 USER_CONTENT_HOSTS = frozenset(
@@ -58,6 +71,17 @@ def _popular_ranks() -> dict[str, int]:
     return ranks
 
 
+@lru_cache(maxsize=1)
+def _abused_platforms() -> frozenset[str]:
+    if not ABUSED_PLATFORMS_PATH.exists():
+        return frozenset()
+    return frozenset(
+        line.strip().lower()
+        for line in ABUSED_PLATFORMS_PATH.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    )
+
+
 def popular_list_size() -> int:
     return len(_popular_ranks())
 
@@ -70,10 +94,21 @@ def is_user_content_host(host: str) -> bool:
 def reputation_for(host: str) -> dict[str, object]:
     host = (host or "").lower().rstrip(".")
     domain = registered_domain(host) or host
-    user_content = is_user_content_host(host)
+    user_content = is_user_content_host(host) or domain in _abused_platforms()
+    official = None if is_user_content_host(host) else official_brand_for(host)
+    rank = None
+    if not user_content and _inherits_popularity(host, domain):
+        rank = _popular_ranks().get(domain)
     return {
         "registered_domain": domain,
-        "popular_rank": None if user_content else _popular_ranks().get(domain),
-        "official_brand": None if user_content else official_brand_for(host),
-        "user_content": user_content,
+        "popular_rank": rank,
+        "official_brand": official,
+        "user_content": user_content and not official,
     }
+
+
+def _inherits_popularity(host: str, domain: str) -> bool:
+    if host == domain:
+        return True
+    labels = host[: -len(domain)].rstrip(".").split(".")
+    return len(labels) == 1 and labels[0] in SERVICE_LABELS

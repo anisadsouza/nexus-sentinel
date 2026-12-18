@@ -78,10 +78,10 @@ FLOORS: dict[str, str] = {
 
 # Reputation (negative evidence). Never applied to user-content platforms.
 REPUTATION_WEIGHTS = {
-    "official_brand_domain": -3.0,
-    "popular_top_1k": -2.5,
-    "popular_top_10k": -2.0,
-    "popular_top_100k": -1.5,
+    "official_brand_domain": -4.0,
+    "popular_top_1k": -3.0,
+    "popular_top_10k": -2.5,
+    "popular_top_100k": -2.0,
 }
 
 GROUP_LABELS = {
@@ -298,7 +298,7 @@ def assess(
 
 
 def reputation_evidence(reputation: dict[str, object] | None) -> list[dict[str, object]]:
-    if not reputation or reputation.get("user_content"):
+    if not reputation:
         return []
     if reputation.get("official_brand"):
         return [{

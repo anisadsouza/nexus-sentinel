@@ -43,6 +43,7 @@ PATH_KEYWORDS = (
 HOST_KEYWORDS = PATH_KEYWORDS + ("support", "service", "help", "security", "official", "online")
 _TOKEN = re.compile(r"[a-z0-9]+")
 _RANDOM_TOKEN = re.compile(r"[a-z0-9_\-]{20,}", re.IGNORECASE)
+_EMBEDDED_URL = re.compile(r"https?(:|%3a)|www\.")
 _EMBEDDED_DOMAIN = re.compile(r"[a-z0-9-]+\.(com|net|org|co|io|de|uk|jp|br|info)(?![a-z])")
 _BRAND_TOKENS = tuple(
     sorted({token for name, entry in BRAND_CATALOG.items() for token in (name, *entry["tokens"]) if len(token) >= 4})
@@ -139,7 +140,7 @@ def url_model_features(url: str) -> dict[str, float]:
     values["path_depth"] = float(min(len([part for part in path.split("/") if part]), 10))
     values["path_digit_ratio"] = round(sum(ch.isdigit() for ch in path) / len(path), 4) if path else 0.0
     values["script_extension"] = 1.0 if re.search(r"\.(php|asp|aspx|cgi)(/|$)", lowered_path) else 0.0
-    values["embedded_domain"] = 1.0 if ("http" in path_tokens or _EMBEDDED_DOMAIN.search(lowered_path)) else 0.0
+    values["embedded_domain"] = 1.0 if (_EMBEDDED_URL.search(lowered_path) or _EMBEDDED_DOMAIN.search(lowered_path)) else 0.0
     values["random_token"] = 1.0 if _RANDOM_TOKEN.search(path) else 0.0
     values["encoded_path"] = 1.0 if "%" in path else 0.0
     values["odd_path_chars"] = 1.0 if re.search(r"~|@|//", path) else 0.0
