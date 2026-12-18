@@ -1656,6 +1656,7 @@ button:disabled {
 
 .batch-mode-option {
   display: flex;
+  justify-content: flex-start;
   gap: 10px;
   align-items: flex-start;
   color: var(--factor-text);
@@ -1663,9 +1664,21 @@ button:disabled {
   cursor: pointer;
 }
 
-.batch-mode-option input {
-  margin-top: 4px;
+.batch-mode-option input[type="radio"],
+.batch-mode-option input[type="checkbox"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 3px 0 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
   accent-color: var(--accent);
+}
+
+.batch-mode-option span {
+  text-align: left;
 }
 
 .job-progress-card {

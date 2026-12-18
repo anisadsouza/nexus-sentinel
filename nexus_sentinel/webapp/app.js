@@ -174,6 +174,8 @@ batchAnalyzeButton.addEventListener("click", async () => {
 
 function startTrackingJob(job) {
   currentJob = job;
+  batchFilterValue = "all";
+  batchSortValue = "score_desc";
   window.localStorage.setItem(ACTIVE_JOB_KEY, job.id);
   setBatchButtonState(true);
   renderJobProgress(job);
@@ -592,7 +594,9 @@ function renderBatchWorkspace() {
         <p class="panel-copy">Showing ${visibleCount.toLocaleString()} of ${totalCount.toLocaleString()} result${totalCount === 1 ? "" : "s"}${batchFilterValue === "all" ? "" : ` for ${filterLabel.toLowerCase()}`}. ${isJob && totalCount > visibleCount ? "Download the full results below. " : ""}Open any row for the full explanation.</p>
       </div>
       <div class="meta-strip">
-        <span class="meta-pill">${summary.total_urls || currentBatchData.results.length} scanned</span>
+        <span class="meta-pill">${isJob && currentBatchData.job.processed < currentBatchData.job.total
+          ? `${currentBatchData.job.processed.toLocaleString()} of ${currentBatchData.job.total.toLocaleString()} scanned`
+          : `${Number(summary.total_urls || currentBatchData.results.length).toLocaleString()} scanned`}</span>
         <span class="meta-pill">${summary.safe || 0} safe</span>
         <span class="meta-pill">${summary.suspicious || 0} suspicious</span>
         <span class="meta-pill">${summary.phishing || 0} phishing</span>
@@ -2077,12 +2081,15 @@ function getFilteredBatchResults() {
 }
 
 function buildBatchSummaryCards(summary) {
+  const job = currentBatchData && currentBatchData.job;
+  const notProcessed = job ? Math.max(0, job.total - job.processed) : 0;
   const items = [
     ["Total links", summary.total_urls || 0],
     ["Likely phishing", summary.phishing || 0],
     ["Use caution", summary.suspicious || 0],
     ["Looks safe", summary.safe || 0],
     ...(summary.failed ? [["Could not analyze", summary.failed]] : []),
+    ...(notProcessed ? [[job.status === "cancelled" ? "Not analyzed (cancelled)" : "Not analyzed yet", notProcessed]] : []),
   ];
 
   return items
@@ -2090,7 +2097,7 @@ function buildBatchSummaryCards(summary) {
       ([label, value]) => `
         <div class="batch-summary-card">
           <p class="fact-label">${esc(label)}</p>
-          <p class="batch-summary-value">${esc(value)}</p>
+          <p class="batch-summary-value">${esc(Number(value).toLocaleString())}</p>
         </div>
       `
     )
