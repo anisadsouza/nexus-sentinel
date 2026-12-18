@@ -13,6 +13,7 @@ from wsgiref.simple_server import WSGIServer, make_server
 from nexus_sentinel.jobs import JobError, JobManager
 from nexus_sentinel.live_checks import run_live_checks
 from nexus_sentinel import reports
+from nexus_sentinel.weight_learning import status as review_learning_status
 from nexus_sentinel.ml import get_model_report
 from nexus_sentinel.service import AnalysisService
 
@@ -284,7 +285,7 @@ class DashboardApp:
             except ValueError:
                 return self._json_response(start_response, 400, {"error": "limit and offset must be numbers."})
             return self._json_response(
-                start_response, 200, {"feedback": feedback.list(limit=limit, offset=offset, label=label), "summary": feedback.summary()}
+                start_response, 200, {"feedback": feedback.list(limit=limit, offset=offset, label=label), "summary": feedback.summary(), "learning": review_learning_status()}
             )
         if path == "/api/feedback" and method == "POST":
             try:

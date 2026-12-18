@@ -1645,13 +1645,14 @@ function buildRiskEngineSection(engine) {
         .map((item) => {
           const weight = Number(item.log_odds) || 0;
           const detail = item.reason || item.description || "";
-          return `<li><span class="engine-item-weight ${weight >= 0 ? "raises" : "lowers"}">${weight >= 0 ? "+" : ""}${weight.toFixed(2)}</span><span><strong>${esc(item.label)}</strong>${detail ? ` · ${esc(detail)}` : ""}</span></li>`;
+          const adjusted = item.expert_log_odds !== undefined ? ` (was ${Number(item.expert_log_odds).toFixed(2)} before reviews)` : "";
+          return `<li><span class="engine-item-weight ${weight >= 0 ? "raises" : "lowers"}">${weight >= 0 ? "+" : ""}${weight.toFixed(2)}</span><span><strong>${esc(item.label)}</strong>${detail ? ` · ${esc(detail)}` : ""}${esc(adjusted)}</span></li>`;
         })
         .join("");
       return `
         <div class="engine-row">
           <div class="engine-row-head">
-            <p class="factor-title">${esc(component.label)} <span class="engine-kind engine-kind-${esc(component.kind)}">${component.kind === "learned" ? "learned" : "fixed weight"}</span></p>
+            <p class="factor-title">${esc(component.label)} <span class="engine-kind engine-kind-${esc(component.kind)}">${component.kind === "learned" ? "learned" : component.kind === "learned_from_reviews" ? "adjusted by reviews" : "fixed weight"}</span></p>
             <span class="engine-value ${value >= 0 ? "raises" : "lowers"}">${value >= 0 ? "+" : ""}${value.toFixed(2)}</span>
           </div>
           <div class="engine-bar"><span class="${value >= 0 ? "raises" : "lowers"}" style="width:${width.toFixed(1)}%"></span></div>
