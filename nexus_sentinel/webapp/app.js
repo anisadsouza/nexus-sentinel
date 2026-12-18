@@ -472,6 +472,8 @@ function renderResult(data) {
       </section>
     </div>
 
+    ${buildRiskEngineSection(data.risk_engine)}
+
     <div class="result-grid result-grid-secondary">
       <section class="result-card">
         <p class="section-kicker">Good signs</p>
@@ -1373,8 +1375,10 @@ function buildModelReportPanel(report) {
   const trainingSamples = report.training_samples ?? "Unknown";
   const trainRows = evaluation.train_samples ?? "Unknown";
   const testRows = evaluation.test_samples ?? "Unknown";
-  const splitLabel =
-    Number.isFinite(Number(trainRows)) && Number.isFinite(Number(testRows))
+  const sizes = report.split_sizes;
+  const splitLabel = sizes
+    ? `By domain: ${Number(sizes.train?.samples || 0).toLocaleString()} train · ${Number(sizes.validation?.samples || 0).toLocaleString()} validation · ${Number(sizes.test?.samples || 0).toLocaleString()} test`
+    : Number.isFinite(Number(trainRows)) && Number.isFinite(Number(testRows))
       ? buildSplitLabel(Number(trainRows), Number(testRows))
       : "Unknown split";
 
@@ -1405,7 +1409,7 @@ function buildModelReportPanel(report) {
           <p class="fact-value">${report.training_source || "Unknown"}</p>
         </div>
         <div class="fact-item">
-          <p class="fact-label">Train / test split</p>
+          <p class="fact-label">Data split</p>
           <p class="fact-value">${splitLabel}</p>
         </div>
         <div class="fact-item">
@@ -1414,8 +1418,8 @@ function buildModelReportPanel(report) {
         </div>
       </div>
       <div class="model-health-grid">
-        ${buildModelHealthCard("Accuracy", formatMetric(evaluation.accuracy), "Held-out benchmark")}
-        ${buildModelHealthCard("F1 score", formatMetric(evaluation.f1_score), "Balanced quality signal")}
+        ${buildModelHealthCard("Phishing caught", formatPercent(evaluation.recall), "Test split, unseen domains (suspicious or worse)")}
+        ${buildModelHealthCard("False alarms", formatPercent(evaluation.false_positive_rate), "Legitimate test URLs flagged")}
         ${buildModelHealthCard("Datasets", report.dataset_count ?? 1, "Tracked local sources")}
         ${buildModelHealthCard("Benchmark runs", report.history_count ?? 0, "Model history captured")}
       </div>
@@ -1424,6 +1428,7 @@ function buildModelReportPanel(report) {
         <p class="factor-impact">${buildModelProgressNarrative(report, evaluation)}</p>
       </div>
       ${buildEvaluationGrid(evaluation)}
+      ${buildEngineEvaluation(report)}
 
       <details class="advanced-details model-report-details">
         <summary>Full AI report</summary>
@@ -1457,6 +1462,126 @@ function buildModelReportPanel(report) {
   `;
 }
 
+function formatPercent(value) {
+  if (value === undefined || value === null || Number.isNaN(Number(value))) {
+    return "Unknown";
+  }
+  return `${(Number(value) * 100).toFixed(1)}%`;
+}
+
+function buildEngineEvaluation(report) {
+  const comparison = Array.isArray(report.test_comparison) ? report.test_comparison : [];
+  if (!comparison.length) {
+    return "";
+  }
+  const external = (report.external_evaluation && report.external_evaluation.sets) || [];
+  const adversarial = report.adversarial || null;
+  const protocol = report.protocol || {};
+  return `
+    <section class="engine-evaluation">
+      <p class="section-kicker">Fused risk engine · untouched test split (unseen domains)</p>
+      <div class="batch-table-wrap">
+        <table class="batch-table">
+          <thead><tr><th>System</th><th>Caught (flagged)</th><th>False alarms</th><th>Caught (phishing verdict)</th><th>False alarms</th></tr></thead>
+          <tbody>
+            ${comparison
+              .map(
+                (row) => `<tr><td>${esc(row.system)}</td><td>${formatPercent(row.suspicious_or_worse?.recall)}</td><td>${formatPercent(row.suspicious_or_worse?.false_positive_rate)}</td><td>${formatPercent(row.phishing_level?.recall)}</td><td>${formatPercent(row.phishing_level?.false_positive_rate)}</td></tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+      ${
+        external.length
+          ? `
+        <p class="section-kicker">Newer samples and real-world pages</p>
+        <div class="batch-table-wrap">
+          <table class="batch-table">
+            <thead><tr><th>Set</th><th>URLs</th><th>Measure</th><th>Fused engine</th><th>Old rule score</th></tr></thead>
+            <tbody>
+              ${external
+                .map(
+                  (row) => `<tr><td>${esc(row.description)}</td><td>${esc(Number(row.samples).toLocaleString())}</td><td>${row.metric === "recall" ? "Phishing caught" : "Legitimate flagged"}</td><td>${formatPercent(row.fused?.suspicious_or_worse)}</td><td>${formatPercent(row.legacy_rules?.suspicious_or_worse)}</td></tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>`
+          : ""
+      }
+      ${adversarial ? `<p class="factor-impact">Adversarial suite: <strong>${esc(adversarial.passed)} of ${esc(adversarial.cases)}</strong> evasion and control cases pass (homoglyphs, lookalikes, misleading subdomains, encoded paths, IP tricks, official pages).</p>` : ""}
+      <details class="advanced-details">
+        <summary>How it was evaluated</summary>
+        <ul class="evidence-notes">
+          ${Object.entries(protocol).map(([key, value]) => `<li><strong>${esc(sentenceCase(key.replaceAll("_", " ")))}:</strong> ${esc(value)}</li>`).join("")}
+        </ul>
+      </details>
+    </section>
+  `;
+}
+
+function buildRiskEngineSection(engine) {
+  if (!engine || !engine.engine) {
+    return "";
+  }
+  const components = Array.isArray(engine.components) ? engine.components : [];
+  const floors = Array.isArray(engine.floors_applied) ? engine.floors_applied : [];
+  if (engine.engine !== "fused") {
+    return `
+      <section class="result-card engine-card">
+        <p class="section-kicker">How the score was built</p>
+        <p class="factor-impact">${esc(engine.notes || "Rule score only.")} Rule points: ${esc(engine.rule_score)} (suspicious from 35, phishing from 70).</p>
+        ${floors.map((floor) => `<p class="engine-floor">Minimum verdict ${esc(floor.minimum)}: ${esc(floor.reason)}</p>`).join("")}
+      </section>
+    `;
+  }
+  const scale = Math.max(1, ...components.map((component) => Math.abs(Number(component.log_odds) || 0)));
+  const rows = components
+    .filter((component) => Math.abs(Number(component.log_odds) || 0) >= 0.01 || (component.items || []).length)
+    .map((component) => {
+      const value = Number(component.log_odds) || 0;
+      const width = Math.min(100, (Math.abs(value) / scale) * 100);
+      const items = (component.items || [])
+        .slice(0, 6)
+        .map((item) => {
+          const weight = Number(item.log_odds) || 0;
+          const detail = item.reason || item.description || "";
+          return `<li><span class="engine-item-weight ${weight >= 0 ? "raises" : "lowers"}">${weight >= 0 ? "+" : ""}${weight.toFixed(2)}</span><span><strong>${esc(item.label)}</strong>${detail ? ` · ${esc(detail)}` : ""}</span></li>`;
+        })
+        .join("");
+      return `
+        <div class="engine-row">
+          <div class="engine-row-head">
+            <p class="factor-title">${esc(component.label)} <span class="engine-kind engine-kind-${esc(component.kind)}">${component.kind === "learned" ? "learned" : "fixed weight"}</span></p>
+            <span class="engine-value ${value >= 0 ? "raises" : "lowers"}">${value >= 0 ? "+" : ""}${value.toFixed(2)}</span>
+          </div>
+          <div class="engine-bar"><span class="${value >= 0 ? "raises" : "lowers"}" style="width:${width.toFixed(1)}%"></span></div>
+          ${items ? `<ul class="engine-items">${items}</ul>` : ""}
+        </div>
+      `;
+    })
+    .join("");
+  const thresholds = engine.thresholds || {};
+  return `
+    <section class="result-card engine-card">
+      <div class="engine-head">
+        <div>
+          <p class="section-kicker">How the score was built</p>
+          <p class="factor-impact">Each part adds evidence (log-odds). Positive values raise risk, negative values lower it.</p>
+        </div>
+        <div class="engine-summary">
+          <span class="meta-pill">Risk probability ${esc(Math.round(Number(engine.probability) * 1000) / 10)}%</span>
+          <span class="meta-pill">Suspicious from ${esc(Math.round(Number(thresholds.suspicious) * 1000) / 10)}% · phishing from ${esc(Math.round(Number(thresholds.phishing) * 1000) / 10)}%</span>
+        </div>
+      </div>
+      <div class="engine-rows">${rows}</div>
+      ${floors.map((floor) => `<p class="engine-floor">Raised to at least ${esc(floor.minimum)}: ${esc(floor.reason)}</p>`).join("")}
+      <p class="content-note">${esc(engine.notes || "")}</p>
+    </section>
+  `;
+}
+
 function buildModelHealthCard(label, value, copy) {
   return `
     <article class="batch-summary-card model-health-card">
@@ -1476,6 +1601,9 @@ function buildModelProgressNarrative(report, evaluation) {
   );
   const trainedAt = formatTimestamp(report.trained_at);
 
+  if (report.split_sizes) {
+    return `The URL model was last trained on ${trainedAt}. Data is split by domain, so every validation and test URL comes from a site the model never saw. The model, fusion weights and thresholds were chosen on validation; the test split was scored once, at the end. ${historyCount} training run${historyCount === 1 ? "" : "s"} kept for comparison.`;
+  }
   return `The current AI model uses ${datasetCount} tracked dataset${datasetCount === 1 ? "" : "s"}, was last trained on ${trainedAt}, and keeps ${historyCount} benchmark snapshot${historyCount === 1 ? "" : "s"} for comparison. The current evaluation split is ${split}.`;
 }
 
@@ -1902,7 +2030,11 @@ function buildCandidateModelRows(models) {
         <div class="candidate-model-row">
           <div>
             <p class="factor-title">${esc(item.model_name)}</p>
-            <p class="factor-impact">F1 ${formatMetric(item.f1_score)} · Precision ${formatMetric(item.precision)} · Recall ${formatMetric(item.recall)}</p>
+            <p class="factor-impact">${
+              item.validation_average_precision !== undefined
+                ? `Validation AP ${formatMetric(item.validation_average_precision)} · Test AP ${formatMetric(item.test_average_precision)} · Test ROC AUC ${formatMetric(item.test_roc_auc)}${item.deployable ? "" : " · comparison only"}`
+                : `F1 ${formatMetric(item.f1_score)} · Precision ${formatMetric(item.precision)} · Recall ${formatMetric(item.recall)}`
+            }</p>
           </div>
         </div>
       `
