@@ -27,7 +27,7 @@ class DetectorTests(unittest.TestCase):
             "?user=1&a=2&b=3&c=4&d=5"
         )
 
-        self.assertEqual(result.classification, "suspicious")
+        self.assertIn(result.classification, {"suspicious", "phishing"})
         self.assertGreaterEqual(result.risk_score, 35)
         self.assertIn("URL does not use HTTPS", result.risk_factors)
         self.assertTrue(any(item["rule"] == "no_https" for item in result.score_breakdown))

@@ -173,7 +173,7 @@ class HistoryTests(unittest.TestCase):
     def test_infrastructure_changes_are_recorded_over_time(self) -> None:
         fetcher = _Fetcher()
         service = AnalysisService(live_fetcher=fetcher)
-        url = "https://rotating-lure.top/"
+        url = "https://rotating-lure.com/"
         steps = [
             (_content(simhash=KIT_SIMHASH), _infra(["45.1.1.1"], cert="a" * 64)),
             (_content(simhash=KIT_SIMHASH), _infra(["45.1.1.1"], cert="a" * 64)),
@@ -184,7 +184,7 @@ class HistoryTests(unittest.TestCase):
                 fetcher.set(url, content, infra)
                 service.analyze(url)
 
-        history = service.graph.domain_history("rotating-lure.top")
+        history = service.graph.domain_history("rotating-lure.com")
         types = [event["type"] for event in history["events"]]
         self.assertEqual(types[0], "first_seen")
         self.assertIn("ip_changed", types)
