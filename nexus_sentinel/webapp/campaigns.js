@@ -495,7 +495,7 @@ function buildAnalystSection(data) {
     : '<p class="factor-impact">Confirm or correct this verdict. Your label overrides the automatic result on later scans, is shown in campaigns and reports, and can be exported to retrain the model.</p>';
   const reportLinks = data.saved_to_history && domain
     ? `<div class="report-links"><a class="report-link" href="/reports/domain/${encodeURIComponent(domain)}" target="_blank" rel="noopener">Investigation report</a><a class="report-link" href="/api/reports/domain/${encodeURIComponent(domain)}?format=md">Markdown</a></div>`
-    : '<p class="content-note">Save the scan to history to build an investigation report for this domain.</p>';
+    : '<p class="content-note">Single-link checks stay private. Investigation reports cover domains saved through batch jobs (Campaigns → domain history).</p>';
   return `
     <section class="result-card analyst-card" data-feedback-url="${esc(data.url)}" data-engine-classification="${esc((engine.automatic && engine.automatic.classification) || data.classification)}" data-engine-probability="${esc(engine.probability ?? "")}">
       <div class="engine-head">
@@ -584,7 +584,7 @@ function renderFeedback(items, summary) {
       ${metrics.map(([label, value]) => `<div class="batch-summary-card"><p class="fact-label">${esc(label)}</p><p class="batch-summary-value">${esc(Number(value).toLocaleString())}</p></div>`).join("")}
     </div>
     <p class="helper-copy">Agreement with the automatic verdict: <strong>${esc(agreement)}</strong>. ${esc(summary.note || "")}</p>
-    <div class="report-links"><a class="report-link" href="/api/feedback/export.csv">Export labels for retraining (CSV)</a></div>
+    <div class="report-links"><a class="report-link" href="/api/feedback/export.csv">Export labels for retraining (CSV)</a><span class="content-note">Only URL-level decisions are exported; whole-domain decisions are not training rows.</span></div>
     ${
       items.length
         ? `<div class="batch-table-wrap"><table class="batch-table">

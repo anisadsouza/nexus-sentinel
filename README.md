@@ -117,21 +117,26 @@ How it was trained and tested (`scripts/train_risk_engine.py`):
 
 - The data is split by registered domain: 60% train, 20% validation and 20% test. No site appears in two splits.
 - The model is chosen, the fusion weights are fitted and the thresholds are set on validation. The thresholds aim for at most 5% of legitimate URLs flagged and at most 1% called phishing. The test split is scored once, at the end.
-- Dataset shortcuts are removed. In the training data `www.`, HTTPS and a missing query string almost always mean "legitimate", so the learned model never sees them. Shortener links and URLs on brands' own domains are excluded from training. Legitimate training URLs are augmented with sign-in paths and common subdomains (train split only).
+- Dataset shortcuts are removed. In the training data `www.`, HTTPS and a missing query string almost always mean "legitimate", so the learned model never sees them. Shortener links and URLs on brands' own domains are excluded from training. Legitimate training URLs are augmented with sign-in paths, common and numbered subdomains, and numeric-ID/date paths (train split only).
 
 Results on the untouched test split (unseen domains) and newer samples (`scripts/evaluate_detection.py`, full report in `docs/EVALUATION.md`):
 
 | | Old rule score | Fused engine |
 | --- | --- | --- |
-| Test split: phishing flagged | 11.7% | 79.2% |
-| Test split: legitimate flagged | 0.0% | 5.8% |
-| PhishTank 2026 phishing on unseen domains, flagged | 0.7% | 61.1% |
-| OpenPhish current feed, flagged | 2.0% | 91.9% |
-| Popular legitimate homepages (rank > 100k), flagged | 0.0% | 3.7% |
+| Test split: phishing flagged | 11.7% | 77.9% |
+| Test split: legitimate flagged | 0.0% | 5.7% |
+| PhishTank 2026 phishing on unseen domains, flagged | 0.7% | 80.1% |
+| OpenPhish current feed, flagged | 2.0% | 90.9% |
+| Popular legitimate homepages (rank > 100k), flagged | 0.0% | 3.9% |
+| Real deep links cited on Wikipedia (articles, PDFs, archives), flagged | 1.1% | 23.8% |
 | Real sign-in and account pages, flagged | 0 / 101 | 3 / 101 |
 | Adversarial suite (`nexus_sentinel/adversarial.py`) | not measured | 88 / 88 cases pass |
 
-"Flagged" means suspicious or phishing. Without the optional ML dependencies the engine falls back to the rule score and its 35/70 thresholds.
+"Flagged" means suspicious or phishing.
+
+**Known weakness (top open item):** the training dataset's legitimate URLs rarely have digits or several levels in the path (8% vs 36% of phishing URLs have a digit in the path). The URL model therefore treats ordinary deep links, such as news articles, PDFs and numbered product pages, as risky: about 1 in 4 real links cited on Wikipedia is flagged. The fix is a real-world legitimate training source with deep URLs, kept domain-separate from the evaluation sets; it is planned next.
+
+Without the optional ML dependencies the engine falls back to the rule score and its 35/70 thresholds.
 
 ## What Makes It Different
 
@@ -158,6 +163,9 @@ Already working:
 - SHAP-backed model flow
 - ThreatLens summaries and grouping
 - downloadable CSV and JSON reports
+- campaigns with priority, status and evidence-weighted links
+- analyst feedback: confirm or correct a verdict per URL or domain; the label overrides later scans and is exported for retraining (Feedback tab)
+- investigation reports for a domain or campaign (`/reports/domain/<domain>`, `/reports/campaign/<id>`, also as JSON or Markdown)
 - UI explanations and safety tips
 - automated test coverage for core flows
 
@@ -167,7 +175,7 @@ Remaining work:
 - final public testing
 - model hardening with broader datasets
 - threshold tuning and benchmark refreshes
-- false-positive reduction
+- false-positive reduction (deep legitimate links with numbers in the path are over-flagged; see Detection Approach)
 - responsive and mobile QA
 - final naming and wording polish
 
@@ -220,6 +228,8 @@ NexusSentinel/
 │   ├── dns_client.py
 │   ├── domain_intel.py
 │   ├── graph.py
+│   ├── feedback.py
+│   ├── reports.py
 │   ├── infrastructure.py
 │   ├── jobs.py
 │   ├── live_checks.py
@@ -246,6 +256,7 @@ NexusSentinel/
 ├── tests/
 │   ├── test_detector.py
 │   ├── test_domain_intel.py
+│   ├── test_feedback_reports.py
 │   ├── test_graph.py
 │   ├── test_intel_modules.py
 │   ├── test_jobs.py
