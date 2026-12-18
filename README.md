@@ -49,6 +49,16 @@ It helps surface:
 - likely brand targeting patterns
 - short intelligence-style summaries
 
+### Campaigns and Infrastructure History
+
+The Campaigns tab links domains that share real infrastructure in saved live scans, and shows exactly why.
+
+- Evidence is weighted: a shared Telegram bot, tracking ID, form collector or TLS certificate is strong; a shared IP, name server or page template is weaker; shared hosting or CDN infrastructure is almost ignored.
+- Every link lists each piece of evidence, its weight and a plain-language reason.
+- A campaign's verdict comes from its members' own analysis, never from the link alone. No single DNS, TLS or page signal proves malicious intent.
+- Domain history shows when a domain first appeared and when its IPs, certificates, name servers, trackers or verdict changed.
+- A force-directed graph shows domains and the evidence that connects them.
+
 ## Detection Approach
 
 Nexus Sentinel uses multiple detection layers instead of relying on one signal.
@@ -198,11 +208,13 @@ NexusSentinel/
 │   ├── detector.py
 │   ├── dns_client.py
 │   ├── domain_intel.py
+│   ├── graph.py
 │   ├── infrastructure.py
 │   ├── jobs.py
 │   ├── live_checks.py
 │   ├── ml.py
 │   ├── netsafe.py
+│   ├── observations.py
 │   ├── page_intel.py
 │   ├── service.py
 │   ├── store.py
@@ -210,11 +222,13 @@ NexusSentinel/
 │   ├── web.py
 │   └── webapp/
 │       ├── app.js
+│       ├── campaigns.js
 │       ├── index.html
 │       └── styles.css
 ├── tests/
 │   ├── test_detector.py
 │   ├── test_domain_intel.py
+│   ├── test_graph.py
 │   ├── test_intel_modules.py
 │   ├── test_jobs.py
 │   ├── test_netsafe.py

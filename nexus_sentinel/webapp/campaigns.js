@@ -126,7 +126,7 @@ function renderCampaignDetail(container, campaign, graph) {
         <div>
           <p class="section-kicker">Campaign ${esc(campaign.id)}</p>
           <h3 class="empty-state-title">${esc(campaign.verdict_label)}</h3>
-          <p class="factor-impact">${esc(campaign.size)} domains · ${esc(campaign.links)} evidence links · first seen ${esc(formatTimestamp(campaign.first_seen))}</p>
+          <p class="factor-impact">${esc(campaign.size)} domains · ${esc((campaign.links || []).length)} evidence links · first seen ${esc(formatTimestamp(campaign.first_seen))}</p>
         </div>
       </div>
       <p class="campaign-caveat">${esc(campaign.caveat)}</p>
@@ -336,7 +336,7 @@ function renderGraph(container, graph) {
         const dx = positions[i].x - positions[j].x;
         const dy = positions[i].y - positions[j].y;
         const distanceSq = Math.max(dx * dx + dy * dy, 25);
-        const force = 2600 / distanceSq;
+        const force = 12000 / distanceSq;
         const distance = Math.sqrt(distanceSq);
         positions[i].vx += (dx / distance) * force;
         positions[i].vy += (dy / distance) * force;
@@ -350,15 +350,15 @@ function renderGraph(container, graph) {
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const distance = Math.max(Math.sqrt(dx * dx + dy * dy), 1);
-      const force = (distance - 90) * 0.02;
+      const force = (distance - 150) * 0.03;
       a.vx += (dx / distance) * force;
       a.vy += (dy / distance) * force;
       b.vx -= (dx / distance) * force;
       b.vy -= (dy / distance) * force;
     });
     positions.forEach((p) => {
-      p.vx += (width / 2 - p.x) * 0.002;
-      p.vy += (height / 2 - p.y) * 0.002;
+      p.vx += (width / 2 - p.x) * 0.001;
+      p.vy += (height / 2 - p.y) * 0.003;
       p.x = Math.min(width - 30, Math.max(30, p.x + p.vx * cooling));
       p.y = Math.min(height - 20, Math.max(20, p.y + p.vy * cooling));
       p.vx *= 0.6;
@@ -404,7 +404,7 @@ function renderGraph(container, graph) {
     text.setAttribute("class", "graph-label");
     text.setAttribute("x", "14");
     text.setAttribute("y", "4");
-    const label = node.type === "domain" ? node.label : node.label.split(":")[0];
+    const label = node.type === "domain" ? node.label : String(node.kind || node.label).replaceAll("_", " ");
     text.textContent = label.length > 32 ? `${label.slice(0, 31)}…` : label;
     group.appendChild(text);
     enableDrag(group, svg, positions[i], update);

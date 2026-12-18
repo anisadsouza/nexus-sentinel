@@ -646,7 +646,7 @@ def _change_events(previous: dict[str, set[str]], current: dict[str, set[str]], 
             "kind": kind,
             "added": [_display_value(kind, value) for value in added[:10]],
             "removed": [_display_value(kind, value) for value in removed[:10]],
-            "description": f"{label.capitalize()} changed: " + "; ".join(parts) + ".",
+            "description": f"{label[:1].upper()}{label[1:]} changed: " + "; ".join(parts) + ".",
         })
     return events
 
