@@ -1,4 +1,5 @@
 import json
+import os
 import random
 import tempfile
 import unittest
@@ -28,11 +29,11 @@ def _record(url, domain, offset, rules):
     }
 
 
-def _review(store, url, domain, label, scope="url"):
+def _review(store, url, domain, label, scope="url", active=1):
     store.execute(
         "INSERT INTO feedback(created_at, url, domain, scope, label, engine_classification, engine_probability, analyst, note, active)"
-        " VALUES ('2026-12-18T10:00:00+00:00', ?, ?, ?, ?, 'suspicious', 0.5, '', '', 1)",
-        (url, domain, scope, label),
+        " VALUES ('2026-12-18T10:00:00+00:00', ?, ?, ?, ?, 'suspicious', 0.5, '', '', ?)",
+        (url, domain, scope, label, active),
     )
 
 
@@ -95,6 +96,102 @@ class WeightLearningTests(unittest.TestCase):
         self.assertEqual(content["kind"], "learned_from_reviews")
         self.assertEqual(content["items"][0]["log_odds"], 1.5)
         self.assertEqual(content["items"][0]["expert_log_odds"], risk_engine.EXPERT_EVIDENCE["login_form"][0])
+
+
+    # ---- review-data quality and leakage (owner's checklist) ----
+
+    def test_duplicate_and_conflicting_reviews(self):
+        self.store.insert_scans([_record("https://b.example/x", "b.example", 0, []), _record("https://b.example/y", "b.example", 0, [])])
+        _review(self.store, "https://b.example/x", "b.example", "phishing", active=0)       # retracted / superseded
+        _review(self.store, "https://b.example/x", "b.example", "legitimate", scope="domain")
+        _review(self.store, "https://b.example/x", "b.example", "phishing")                 # URL review wins for that URL
+        examples = {e.url: e for e in weight_learning.collect_examples(self.store)}
+        self.assertEqual(examples["https://b.example/x"].label, 1)
+        self.assertEqual(examples["https://b.example/y"].label, 0)
+        self.assertEqual(len(examples), 2)  # one example per URL, no duplicates
+
+    def test_one_website_counts_once(self):
+        for i in range(20):
+            self.store.insert_scans([_record(f"https://big.example/{i}", "big.example", 0, ["password_field"])])
+        _review(self.store, "https://big.example/0", "big.example", "phishing", scope="domain")
+        examples = weight_learning.collect_examples(self.store)
+        self.assertEqual(len(examples), 20)
+        self.assertAlmostEqual(sum(e.weight for e in examples), 1.0)
+        with self.assertRaises(weight_learning.NotEnoughReviews):  # 20 scans of one site are not 20 reviews
+            weight_learning.learn(self.store, path=self.weights_path)
+
+    def test_few_biased_websites_cannot_move_a_weight(self):
+        self._fill(n=60)
+        # 7 websites (below the 8-website minimum) with a keylogger clue, all marked safe.
+        for i in range(7):
+            url = f"https://biased{i}.example/"
+            self.store.insert_scans([_record(url, f"biased{i}.example", 0, ["script_keylogger"])])
+            _review(self.store, url, f"biased{i}.example", "legitimate")
+        result = weight_learning.learn(self.store, path=self.weights_path, force=True)
+        self.assertEqual(result["weights"]["script_keylogger"], risk_engine.EXPERT_EVIDENCE["script_keylogger"][0])
+
+    def test_weights_are_bounded(self):
+        # Extreme, perfectly consistent reviews: the weight stops at expert + MAX_SHIFT.
+        for i in range(80):
+            url = f"https://s{i}.example/"
+            rules = ["login_form"] if i % 2 else []
+            self.store.insert_scans([_record(url, f"s{i}.example", -3.0, rules)])
+            _review(self.store, url, f"s{i}.example", "phishing" if i % 2 else "legitimate")
+        result = weight_learning.learn(self.store, path=self.weights_path)
+        low, high = weight_learning.bounds("login_form")
+        self.assertLessEqual(result["weights"]["login_form"], high + 1e-9)
+        self.assertAlmostEqual(high, risk_engine.EXPERT_EVIDENCE["login_form"][0] + weight_learning.MAX_SHIFT)
+        # A hand-edited file is clamped too; non-finite values are ignored.
+        self.weights_path.write_text(json.dumps({"adopted": True, "engine_version": risk_engine.ENGINE_VERSION,
+                                                 "weights": {"login_form": 99.0, "password_field": float("inf"), "iframe_detected": -5}}))
+        weights = weight_learning.active_weights(self.weights_path)
+        self.assertEqual(weights["login_form"], high)
+        self.assertNotIn("password_field", weights)
+        self.assertEqual(weights["iframe_detected"], weight_learning.bounds("iframe_detected")[0])
+
+    def test_relationship_evidence_is_not_in_the_offset(self):
+        record = _record("https://r.example/", "r.example", 0.5, [])
+        record["risk_engine"]["components"].append({"group": "relationships", "kind": "expert", "log_odds": 2.5, "items": []})
+        record["risk_engine"]["log_odds"] += 2.5
+        self.store.insert_scans([record])
+        _review(self.store, "https://r.example/", "r.example", "phishing")
+        (example,) = weight_learning.collect_examples(self.store)
+        self.assertAlmostEqual(example.offset, 0.5)
+
+    def test_held_out_websites_are_separate(self):
+        self._fill()
+        # Several scans per website, so a split by scan would leak; the split is by website.
+        for i in range(30):
+            self.store.insert_scans([_record(f"https://site{i}.example/other", f"site{i}.example", -0.5, [])])
+        examples = weight_learning.collect_examples(self.store)
+        folds = {}
+        for example in examples:
+            folds.setdefault(example.domain, set()).add(weight_learning._fold(example.domain))
+        self.assertTrue(all(len(f) == 1 for f in folds.values()))
+        weight_learning.cross_validate(examples, {r: w for r, (w, _g) in risk_engine.EXPERT_EVIDENCE.items()})  # asserts disjoint
+
+    def test_fallback_to_expert_weights(self):
+        self._fill()
+        weight_learning.learn(self.store, path=self.weights_path, model_id="model-A")
+        self.assertIsNotNone(weight_learning.active_weights(self.weights_path, model_id="model-A"))
+        self.assertIsNone(weight_learning.active_weights(self.weights_path, model_id="model-B"))  # URL model retrained
+        os.environ["NEXUS_SENTINEL_LEARNED_WEIGHTS"] = "0"
+        try:
+            self.assertIsNone(weight_learning.active_weights(self.weights_path, model_id="model-A"))
+        finally:
+            del os.environ["NEXUS_SENTINEL_LEARNED_WEIGHTS"]
+        self.assertTrue(weight_learning.reset(self.weights_path))
+        self.assertIsNone(weight_learning.active_weights(self.weights_path))
+        self.weights_path.write_text("{not json")
+        self.assertIsNone(weight_learning.active_weights(self.weights_path))
+        self.assertIsNone(weight_learning.active_weights(Path(self.tmp.name) / "missing.json"))
+        # With no learned weights the engine scores exactly as before.
+        params = risk_engine.FusionParameters(0.0, 1.0, 1.0, 0.5, 0.9, 0.0)
+        breakdown = [{"rule": "login_form", "title": "Login form", "points": 5, "category": "content"}]
+        result = risk_engine.assess(breakdown, 5, {"margin": 0.0, "contributions": []}, params)
+        content = next(c for c in result["components"] if c["group"] == "content")
+        self.assertEqual(content["kind"], "expert")
+        self.assertEqual(content["items"][0]["log_odds"], risk_engine.EXPERT_EVIDENCE["login_form"][0])
 
 
 if __name__ == "__main__":

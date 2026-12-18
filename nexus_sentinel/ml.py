@@ -139,8 +139,14 @@ def fusion_parameters() -> risk_engine.FusionParameters | None:
     # Expert weights learned from analyst reviews, when adopted (re-read when the file changes).
     from nexus_sentinel.weight_learning import active_weights
 
-    learned = active_weights()
+    learned = active_weights(model_id=engine_model_id())
     return replace(bundle.params, expert_weights=learned) if learned else bundle.params
+
+
+def engine_model_id() -> str | None:
+    """Identifies the trained URL model; learned expert weights are tied to it."""
+    bundle = _get_engine()
+    return str(bundle.report.get("trained_at")) if bundle and bundle.report.get("trained_at") else None
 
 
 def url_model_output(url: str, explain: bool = True) -> dict[str, object] | None:
