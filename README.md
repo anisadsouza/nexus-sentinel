@@ -102,33 +102,35 @@ The system can inspect:
 - cross-domain redirects
 - HTTPS-to-HTTP downgrades
 
-### Machine Learning and Explainability
+### Fused Risk Engine (rules + machine learning)
 
-The platform includes a dataset-backed machine learning layer alongside the rule engine.
+The final verdict comes from one explainable engine that adds evidence on the log-odds scale. The dashboard's "How the score was built" panel shows every part:
 
-- selected model: `RandomForestClassifier`
-- explanation layer: `SHAP`
-- calibration: sigmoid calibration when available
-- train/test split: `80/20`
-- dataset: `ESDAUNG PhishDataset balanced set`
-- labeled rows: `20,000`
+- **URL pattern model (learned):** a gradient-boosting model over hostname and path features, with SHAP explanations.
+- **Brand impersonation (learned weight):** homoglyph, lookalike, typo, combo-squatting and misleading-subdomain findings.
+- **Page content, redirects, infrastructure and link format (fixed expert weights):** the training data has no page or infrastructure evidence, so these weights are documented in `nexus_sentinel/risk_engine.py` rather than learned.
+- **Domain reputation (fixed weight, lowers risk):** brands' official domains and widely used sites (Tranco top list). Never applied to platforms where anyone can publish (free hosting, shared documents, forms, shorteners).
+- **Floors:** a few findings set a minimum verdict, such as a homoglyph domain (phishing) or a Telegram exfiltration script (phishing).
 
-Current held-out benchmark snapshot:
+How it was trained and tested (`scripts/train_risk_engine.py`):
 
-- accuracy: `0.8905`
-- precision: `0.9194`
-- recall: `0.8560`
-- F1 score: `0.8866`
+- The data is split by registered domain: 60% train, 20% validation and 20% test. No site appears in two splits.
+- The model is chosen, the fusion weights are fitted and the thresholds are set on validation. The thresholds aim for at most 5% of legitimate URLs flagged and at most 1% called phishing. The test split is scored once, at the end.
+- Dataset shortcuts are removed. In the training data `www.`, HTTPS and a missing query string almost always mean "legitimate", so the learned model never sees them. Shortener links and URLs on brands' own domains are excluded from training. Legitimate training URLs are augmented with sign-in paths and common subdomains (train split only).
 
-The dashboard also exposes:
+Results on the untouched test split (unseen domains) and newer samples (`scripts/evaluate_detection.py`, full report in `docs/EVALUATION.md`):
 
-- confusion matrix
-- ROC AUC
-- average precision
-- candidate model comparison
-- decision thresholds
-- benchmark history
-- rule-versus-model agreement
+| | Old rule score | Fused engine |
+| --- | --- | --- |
+| Test split: phishing flagged | 11.7% | 79.2% |
+| Test split: legitimate flagged | 0.0% | 5.8% |
+| PhishTank 2026 phishing on unseen domains, flagged | 0.7% | 61.1% |
+| OpenPhish current feed, flagged | 2.0% | 91.9% |
+| Popular legitimate homepages (rank > 100k), flagged | 0.0% | 3.7% |
+| Real sign-in and account pages, flagged | 0 / 101 | 3 / 101 |
+| Adversarial suite (`nexus_sentinel/adversarial.py`) | not measured | 88 / 88 cases pass |
+
+"Flagged" means suspicious or phishing. Without the optional ML dependencies the engine falls back to the rule score and its 35/70 thresholds.
 
 ## What Makes It Different
 
@@ -190,7 +192,14 @@ To analyze a single URL from the command line:
 python -m nexus_sentinel.cli https://example.com/login
 ```
 
-Optional ML dependencies are listed in `requirements-ml.txt`.
+Optional ML dependencies are listed in `requirements-ml.txt`. With them installed, the URL model trains itself on first use. To retrain and re-evaluate explicitly:
+
+```bash
+pip install -r requirements-ml.txt
+python scripts/train_risk_engine.py          # domain-split train / validation / test
+python scripts/download_eval_feeds.py        # optional: PhishTank, OpenPhish, Tranco (data/external/)
+python scripts/evaluate_detection.py         # newer samples, real sign-in pages, adversarial suite
+```
 
 ## Test
 
@@ -204,22 +213,30 @@ python -m unittest
 NexusSentinel/
 ├── nexus_sentinel/
 │   ├── __init__.py
+│   ├── adversarial.py        # adversarial URL suite
 │   ├── cli.py
-│   ├── detector.py
+│   ├── detector.py           # rule evidence + fused verdict
 │   ├── dns_client.py
 │   ├── domain_intel.py
 │   ├── graph.py
 │   ├── infrastructure.py
 │   ├── jobs.py
 │   ├── live_checks.py
-│   ├── ml.py
+│   ├── ml.py                 # loads the trained URL model
 │   ├── netsafe.py
 │   ├── observations.py
 │   ├── page_intel.py
+│   ├── reputation.py
+│   ├── risk_engine.py        # explainable fusion, thresholds, floors
+│   ├── risk_model.py         # URL model features
 │   ├── service.py
 │   ├── store.py
+│   ├── training.py           # domain-split training and evaluation
 │   ├── url_features.py
 │   ├── web.py
+│   ├── data/
+│   │   ├── abused_platforms.txt
+│   │   └── popular_domains.txt.gz
 │   └── webapp/
 │       ├── app.js
 │       ├── campaigns.js
@@ -232,10 +249,18 @@ NexusSentinel/
 │   ├── test_intel_modules.py
 │   ├── test_jobs.py
 │   ├── test_netsafe.py
+│   ├── test_risk_engine.py
 │   ├── test_service.py
 │   └── test_web.py
 ├── scripts/
-│   └── evaluate_rule_thresholds.py
+│   ├── data/legit_hard_urls.txt
+│   ├── download_eval_feeds.py
+│   ├── evaluate_detection.py
+│   ├── evaluate_rule_thresholds.py
+│   ├── train_risk_engine.py
+│   └── update_reputation_list.py
+├── docs/
+│   └── EVALUATION.md
 ├── requirements-ml.txt
 ├── ROADMAP.md
 └── README.md

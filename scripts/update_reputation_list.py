@@ -48,9 +48,9 @@ for row in csv.reader(io.StringIO(raw.decode("utf-8"))):
         break
 
 POPULAR_LIST_PATH.parent.mkdir(parents=True, exist_ok=True)
-with gzip.open(POPULAR_LIST_PATH, "wt", encoding="utf-8") as handle:
-    handle.write("# Popular registered domains (Tranco top list, user-content platforms removed)\n")
-    handle.write("\n".join(domains) + "\n")
+content = "# Popular registered domains (Tranco top list, user-content platforms removed)\n" + "\n".join(domains) + "\n"
+with gzip.GzipFile(POPULAR_LIST_PATH, "wb", mtime=0) as handle:  # mtime=0: identical bytes for identical lists
+    handle.write(content.encode("utf-8"))
 print(f"wrote {len(domains)} domains to {POPULAR_LIST_PATH}")
 
 # Popular domains with repeated phishing reports behave like shared platforms.

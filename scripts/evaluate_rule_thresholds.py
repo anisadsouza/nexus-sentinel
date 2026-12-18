@@ -16,7 +16,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pandas as pd  # noqa: E402  (optional dependency, see requirements-ml.txt)
-from nexus_sentinel.detector import analyze_url  # noqa: E402
+from nexus_sentinel.detector import assess_rules  # noqa: E402
 from nexus_sentinel.domain_intel import registered_domain  # noqa: E402
 from urllib.parse import urlparse  # noqa: E402
 
@@ -35,8 +35,8 @@ for url, label in zip(frame["URLs"], frame["Labels"]):
         host = ""
     domain = registered_domain(host)
     half = int(hashlib.sha256(domain.encode()).hexdigest(), 16) % 2  # domain-grouped split
-    result = analyze_url(url)
-    rows.append((half, int(label), result.risk_score, [b["rule"] for b in result.score_breakdown]))
+    result = assess_rules(url)  # rule points only (the fused engine is evaluated by evaluate_detection.py)
+    rows.append((half, int(label), result.score, [b["rule"] for b in result.breakdown]))
 
 def metrics(data, threshold):
     tp = sum(1 for _, y, s, _ in data if y == 1 and s >= threshold)
