@@ -88,6 +88,10 @@ class DashboardApp:
             return self._file_response(
                 start_response, "app.js", "application/javascript"
             )
+        if path == "/campaigns.js":
+            return self._file_response(
+                start_response, "campaigns.js", "application/javascript"
+            )
         if path == "/styles.css":
             return self._file_response(start_response, "styles.css", "text/css")
         if path == "/api/analyze":
@@ -96,6 +100,8 @@ class DashboardApp:
             return self._handle_analyze_batch(environ, start_response)
         if path == "/api/jobs" or path.startswith("/api/jobs/"):
             return self._handle_jobs(environ, start_response, path, method)
+        if path.startswith(("/api/campaigns", "/api/domains/", "/api/relationships")) and method == "GET":
+            return self._handle_graph(environ, start_response, path)
         if path == "/api/similar-groups":
             return self._json_response(
                 start_response,
@@ -159,7 +165,11 @@ class DashboardApp:
             )
 
         record = self._service.analyze(url, save=not private_scan)
-        return self._json_response(start_response, 200, record.to_dict())
+        payload = record.to_dict()
+        # Relationships are computed against saved history even for private
+        # scans; the private scan itself is never stored.
+        payload["relationships"] = self._service.graph.related_for_record(payload)
+        return self._json_response(start_response, 200, payload)
 
     def _handle_analyze_batch(self, environ: dict, start_response) -> list[bytes]:
         if environ.get("REQUEST_METHOD", "GET") != "POST":
@@ -256,6 +266,38 @@ class DashboardApp:
                 ],
             )
             return body
+        return self._json_response(start_response, 404, {"error": "Not found"})
+
+    def _handle_graph(self, environ: dict, start_response, path: str) -> list[bytes]:
+        graph = self._service.graph
+        parts = [part for part in path.split("/") if part][1:]  # drop "api"
+        query = parse_qs(environ.get("QUERY_STRING", ""))
+
+        if parts == ["campaigns"]:
+            return self._json_response(start_response, 200, {"campaigns": graph.campaigns(), "overview": graph.overview()})
+        if len(parts) >= 2 and parts[0] == "campaigns":
+            if len(parts) == 3 and parts[2] == "graph":
+                if graph.campaign(parts[1]) is None:
+                    return self._json_response(start_response, 404, {"error": "Campaign not found."})
+                return self._json_response(start_response, 200, {"graph": graph.subgraph(campaign_id=parts[1])})
+            campaign = graph.campaign(parts[1])
+            if campaign is None:
+                return self._json_response(start_response, 404, {"error": "Campaign not found."})
+            return self._json_response(start_response, 200, {"campaign": campaign})
+        if parts == ["relationships", "explain"]:
+            first = (query.get("a") or [""])[0].strip()
+            second = (query.get("b") or [""])[0].strip()
+            if not first or not second:
+                return self._json_response(start_response, 400, {"error": "Both a and b domains are required."})
+            return self._json_response(start_response, 200, {"relationship": graph.explain(first, second)})
+        if len(parts) == 3 and parts[0] == "domains":
+            domain = parts[1].strip().lower()[:253]
+            if parts[2] == "history":
+                return self._json_response(start_response, 200, {"history": graph.domain_history(domain)})
+            if parts[2] == "related":
+                return self._json_response(start_response, 200, {"domain": domain, "related": graph.related(domain)})
+            if parts[2] == "graph":
+                return self._json_response(start_response, 200, {"graph": graph.subgraph(domain=domain)})
         return self._json_response(start_response, 404, {"error": "Not found"})
 
     def _create_job(self, environ: dict, start_response) -> list[bytes]:

@@ -14,7 +14,7 @@ import sqlite3
 import threading
 from typing import Iterator
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
@@ -65,6 +65,20 @@ CREATE TABLE IF NOT EXISTS job_items (
 );
 CREATE INDEX IF NOT EXISTS idx_job_items_status ON job_items(job_id, status);
 CREATE INDEX IF NOT EXISTS idx_job_items_score ON job_items(job_id, risk_score);
+
+-- One infrastructure fact seen for one domain in one saved scan (schema v2).
+CREATE TABLE IF NOT EXISTS observations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
+    domain TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    value TEXT NOT NULL,
+    commodity INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_obs_kind_value ON observations(kind, value);
+CREATE INDEX IF NOT EXISTS idx_obs_domain ON observations(domain, observed_at);
+CREATE INDEX IF NOT EXISTS idx_obs_scan ON observations(scan_id);
 """
 
 
@@ -85,6 +99,21 @@ class Store:
             row = self._conn.execute("SELECT version FROM schema_version").fetchone()
             if row is None:
                 self._conn.execute("INSERT INTO schema_version(version) VALUES (?)", (SCHEMA_VERSION,))
+            elif int(row["version"]) < SCHEMA_VERSION:
+                self._migrate(int(row["version"]))
+
+    def _migrate(self, from_version: int) -> None:
+        if from_version < 2:
+            # Backfill observations for scans saved before the graph existed.
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                for scan in self._conn.execute("SELECT id, record_json FROM scans").fetchall():
+                    self._insert_observations(self._conn, scan["id"], json.loads(scan["record_json"]))
+                self._conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+            self._conn.execute("COMMIT")
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
@@ -149,11 +178,35 @@ class Store:
             "INSERT INTO scans(url, hostname, registered_domain, analyzed_at, risk_score, classification, record_json)"
             " VALUES (?, ?, ?, ?, ?, ?, ?)"
         )
+
+        def write(connection: sqlite3.Connection) -> None:
+            for row, record in zip(rows, records):
+                cursor = connection.execute(sql, row)
+                self._insert_observations(connection, cursor.lastrowid, record)
+
         if conn is not None:
-            conn.executemany(sql, rows)
+            write(conn)
             return
         with self.transaction() as own_conn:
-            own_conn.executemany(sql, rows)
+            write(own_conn)
+
+    @staticmethod
+    def _insert_observations(connection: sqlite3.Connection, scan_id: int, record: dict[str, object]) -> None:
+        from nexus_sentinel.observations import observations_for_record
+
+        observed_at = str(record.get("analyzed_at") or "")
+        connection.executemany(
+            "INSERT INTO observations(scan_id, domain, observed_at, kind, value, commodity) VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (scan_id, item.domain, observed_at, item.kind, item.value, int(item.commodity))
+                for item in observations_for_record(record)
+            ],
+        )
+
+    def observation_version(self) -> int:
+        """Changes whenever observations change (used to cache the graph)."""
+        row = self.query_one("SELECT COALESCE(MAX(id), 0) AS v, COUNT(*) AS n FROM observations")
+        return int(row["v"]) * 1_000_003 + int(row["n"]) if row else 0
 
     def load_scan_dicts(self) -> list[dict[str, object]]:
         return [json.loads(row["record_json"]) for row in self.query("SELECT record_json FROM scans ORDER BY id")]

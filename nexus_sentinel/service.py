@@ -10,6 +10,7 @@ import threading
 from typing import Callable
 
 from nexus_sentinel.detector import analyze_url_with_live_checks
+from nexus_sentinel.graph import RelationshipGraph
 from nexus_sentinel.store import Store
 
 
@@ -57,10 +58,15 @@ class AnalysisService:
         self._group_counts: Counter[str] = Counter(
             record.similar_group_id for record in self._records
         )
+        self._graph = RelationshipGraph(self._store)
 
     @property
     def store(self) -> Store:
         return self._store
+
+    @property
+    def graph(self) -> RelationshipGraph:
+        return self._graph
 
     @property
     def has_live_fetcher(self) -> bool:
@@ -225,6 +231,10 @@ class AnalysisService:
                 trend_change=trend_change,
                 top_groups=similar_groups[:3],
             ),
+            # Infrastructure campaigns are evidence-based and cover all saved
+            # history (relationships are not limited to the selected range).
+            "relationship_overview": self._graph.overview(),
+            "infrastructure_campaigns": self._graph.campaigns()[:5],
             "generated_summary": _build_generated_summary(
                 total_scans=len(filtered_records),
                 phishing_count=classification_breakdown.get("phishing", 0),
