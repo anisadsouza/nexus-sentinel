@@ -1748,3 +1748,12 @@ button:disabled {
     align-items: stretch;
   }
 }
+
+.factor-impact code {
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}

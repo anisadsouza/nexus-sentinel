@@ -1,4 +1,8 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import shutil
+import ssl
+import subprocess
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
@@ -41,7 +45,7 @@ class AddressPolicyTests(unittest.TestCase):
         self.assertEqual((scheme, host, port, target), ("https", "example.com", 443, "/a?b=1"))
 
     def test_live_checks_report_blocked_status_for_internal_targets(self) -> None:
-        content, redirect = run_live_checks("http://169.254.169.254/latest/meta-data/")
+        content, redirect, _infra = run_live_checks("http://169.254.169.254/latest/meta-data/", collect_infrastructure=False)
         self.assertEqual(content["status"], "blocked")
         self.assertEqual(redirect["status"], "blocked")
         self.assertIn("blocked", content["notes"])
@@ -109,11 +113,49 @@ class RedirectValidationTests(unittest.TestCase):
         self.assertTrue(result.ok)
         self.assertNotIn("secret", result.final_url)
 
-        content, redirect = run_live_checks(f"http://127.0.0.1:{self.port}/", policy=self.policy)
+        content, redirect, infra = run_live_checks(f"http://127.0.0.1:{self.port}/", policy=self.policy, collect_infrastructure=False)
         self.assertEqual(content["status"], "fetched")
         self.assertTrue(content["password_field_detected"])
         self.assertTrue(content["form_action_external_detected"])
         self.assertEqual(redirect["server_ip"], "127.0.0.1")
+
+
+@unittest.skipUnless(shutil.which("openssl"), "openssl CLI is needed to create a test certificate")
+class SelfSignedCertificateTests(unittest.TestCase):
+    def test_self_signed_certificate_is_reported_as_unverified_with_details(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            key, cert = f"{tmp_dir}/key.pem", f"{tmp_dir}/cert.pem"
+            subprocess.run(
+                ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert,
+                 "-days", "2", "-subj", "/CN=phish.test"],
+                check=True, capture_output=True,
+            )
+            server = HTTPServer(("127.0.0.1", 0), _Handler)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(cert, key)
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with patch(
+                    "nexus_sentinel.netsafe.is_public_address",
+                    side_effect=lambda address: address == "127.0.0.1",
+                ):
+                    result = safe_fetch(
+                        f"https://127.0.0.1:{port}/",
+                        FetchPolicy(allowed_ports=frozenset({port}), timeout=3),
+                    )
+            finally:
+                server.shutdown()
+                server.server_close()
+
+        self.assertTrue(result.ok, result.error)
+        self.assertIn(result.tls["verified"], {False, None})  # None only if no CA store exists
+        self.assertEqual(len(result.tls["sha256"]), 64)
+        if result.tls["verified"] is False:
+            self.assertIn("self", result.tls["verification_error"].lower())
+            self.assertEqual(result.tls["subject_cn"], "phish.test")
 
 
 if __name__ == "__main__":
