@@ -10,13 +10,16 @@ from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, urlparse
 from wsgiref.simple_server import WSGIServer, make_server
 
+from nexus_sentinel.jobs import JobError, JobManager
 from nexus_sentinel.live_checks import run_live_checks
 from nexus_sentinel.ml import get_model_report
 from nexus_sentinel.service import AnalysisService
 
 
 ASSET_DIR = Path(__file__).parent / "webapp"
-DEFAULT_STORAGE_PATH = Path("data") / "analysis_history.json"
+DEFAULT_STORAGE_PATH = Path("data") / "nexus_sentinel.db"
+LEGACY_HISTORY_PATH = Path("data") / "analysis_history.json"
+SYNC_BATCH_LIMIT = 100
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 9010
 MAX_REQUEST_BYTES = 10 * 1024 * 1024
@@ -50,11 +53,18 @@ class DashboardApp:
         self,
         storage_path: str | Path | None = None,
         live_fetcher=None,
+        legacy_json_path: str | Path | None = None,
     ) -> None:
         self._service = AnalysisService(
             storage_path=storage_path,
             live_fetcher=live_fetcher,
+            legacy_json_path=legacy_json_path,
         )
+        self._jobs = JobManager(self._service)
+
+    @property
+    def jobs(self) -> JobManager:
+        return self._jobs
 
     def __call__(self, environ: dict, start_response) -> list[bytes]:
         path = environ.get("PATH_INFO", "/")
@@ -84,6 +94,8 @@ class DashboardApp:
             return self._handle_analyze(environ, start_response)
         if path == "/api/analyze-batch":
             return self._handle_analyze_batch(environ, start_response)
+        if path == "/api/jobs" or path.startswith("/api/jobs/"):
+            return self._handle_jobs(environ, start_response, path, method)
         if path == "/api/similar-groups":
             return self._json_response(
                 start_response,
@@ -173,7 +185,7 @@ class DashboardApp:
             )
 
         try:
-            urls = _extract_urls_from_csv_text(csv_text)
+            urls = _extract_urls_from_csv_text(csv_text, limit=SYNC_BATCH_LIMIT)
         except ValueError as error:
             return self._json_response(start_response, 400, {"error": str(error)})
 
@@ -198,6 +210,83 @@ class DashboardApp:
                 "overview": self._service.overview(),
             },
         )
+
+    def _handle_jobs(self, environ: dict, start_response, path: str, method: str) -> list[bytes]:
+        parts = [part for part in path.split("/") if part][2:]  # after api/jobs
+        query = parse_qs(environ.get("QUERY_STRING", ""))
+
+        if not parts:
+            if method == "GET":
+                return self._json_response(start_response, 200, {"jobs": self._jobs.list_jobs(), "limits": self._job_limits()})
+            return self._create_job(environ, start_response)
+
+        job_id = parts[0]
+        action = parts[1] if len(parts) > 1 else ""
+        if self._jobs.get(job_id) is None:
+            return self._json_response(start_response, 404, {"error": "Job not found."})
+
+        if action == "" and method == "GET":
+            return self._json_response(start_response, 200, {"job": self._jobs.get(job_id)})
+        if action == "cancel" and method == "POST":
+            return self._json_response(start_response, 200, {"job": self._jobs.cancel(job_id)})
+        if action == "results" and method == "GET":
+            return self._json_response(
+                start_response,
+                200,
+                self._jobs.results(
+                    job_id,
+                    offset=_int_param(query, "offset", 0),
+                    limit=_int_param(query, "limit", 100),
+                    classification=(query.get("classification") or [None])[0],
+                    sort=(query.get("sort") or ["score_desc"])[0],
+                ),
+            )
+        if action == "download" and method == "GET":
+            fmt = (query.get("format") or ["csv"])[0]
+            if fmt == "jsonl":
+                body, content_type, extension = self._jobs.stream_jsonl(job_id), "application/x-ndjson", "jsonl"
+            else:
+                body, content_type, extension = self._jobs.stream_csv(job_id), "text/csv; charset=utf-8", "csv"
+            start_response(
+                "200 OK",
+                [
+                    ("Content-Type", content_type),
+                    ("Content-Disposition", f'attachment; filename="nexus-sentinel-{job_id}.{extension}"'),
+                    *SECURITY_HEADERS,
+                ],
+            )
+            return body
+        return self._json_response(start_response, 404, {"error": "Not found"})
+
+    def _create_job(self, environ: dict, start_response) -> list[bytes]:
+        try:
+            payload = self._read_json_body(environ)
+        except ValueError as error:
+            return self._json_response(start_response, 400, {"error": str(error)})
+        csv_text = str(payload.get("csv_text", "")).strip()
+        if not csv_text:
+            return self._json_response(start_response, 400, {"error": "Upload a CSV file with at least one URL."})
+        mode = str(payload.get("mode", "quick"))
+        try:
+            urls = _extract_urls_from_csv_text(csv_text, limit=self._jobs.limits.quick_max_urls * 2)
+            job = self._jobs.submit(
+                urls,
+                mode=mode,
+                save=not bool(payload.get("private", True)),
+                source_name=str(payload.get("source_name", "")),
+            )
+        except (ValueError, JobError) as error:
+            return self._json_response(start_response, 400, {"error": str(error)})
+        return self._json_response(start_response, 202, {"job": job})
+
+    def _job_limits(self) -> dict[str, object]:
+        limits = self._jobs.limits
+        return {
+            "quick_max_urls": limits.quick_max_urls,
+            "live_max_urls": limits.live_max_urls,
+            "live_available": self._service.has_live_fetcher,
+            "sync_max_urls": SYNC_BATCH_LIMIT,
+        }
 
     def _file_response(
         self, start_response, filename: str, content_type: str
@@ -260,7 +349,12 @@ class DashboardApp:
 
 
 def main() -> None:
-    app = DashboardApp(storage_path=DEFAULT_STORAGE_PATH, live_fetcher=run_live_checks)
+    # The old JSON history (if any) is imported into SQLite on first run.
+    app = DashboardApp(
+        storage_path=DEFAULT_STORAGE_PATH,
+        live_fetcher=run_live_checks,
+        legacy_json_path=LEGACY_HISTORY_PATH,
+    )
     host, port = _pick_available_address(DEFAULT_HOST, DEFAULT_PORT)
     with make_server(host, port, app, server_class=_ThreadingWSGIServer) as server:
         print(f"Nexus Sentinel dashboard running on http://{host}:{port}")
@@ -323,7 +417,7 @@ def _normalize_submitted_url(url: str) -> str | None:
     return parsed.geturl()
 
 
-def _extract_urls_from_csv_text(csv_text: str) -> list[str]:
+def _extract_urls_from_csv_text(csv_text: str, limit: int = SYNC_BATCH_LIMIT) -> list[str]:
     reader = csv.reader(StringIO(csv_text))
     urls: list[str] = []
 
@@ -332,13 +426,23 @@ def _extract_urls_from_csv_text(csv_text: str) -> list[str]:
             normalized = _normalize_submitted_url(cell)
             if normalized:
                 urls.append(normalized)
-                if len(urls) > 100000:
-                    raise ValueError("Upload up to 100,000 URLs at a time.")
+                if len(urls) > limit:
+                    raise ValueError(
+                        f"Upload up to {limit:,} URLs at a time."
+                        + (" Use a background job for larger lists." if limit == SYNC_BATCH_LIMIT else "")
+                    )
 
     if not urls:
         raise ValueError("No valid URLs were found in the CSV file.")
 
     return urls
+
+
+def _int_param(query: dict[str, list[str]], name: str, default: int) -> int:
+    try:
+        return int((query.get(name) or [default])[0])
+    except (TypeError, ValueError):
+        return default
 
 
 def _parse_range_days(query: dict[str, list[str]]) -> int | None:

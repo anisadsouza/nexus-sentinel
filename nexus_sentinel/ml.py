@@ -213,6 +213,41 @@ class _RealModelBundle:
     report: dict[str, object]
 
 
+def _single_threaded(model: object) -> object:
+    """Force n_jobs=1 for inference. With n_jobs=-1, every single-row
+    prediction starts a thread pool, which is slow and makes concurrent
+    batch workers contend heavily."""
+    seen: set[int] = set()
+
+    def visit(obj: object) -> None:
+        if obj is None or id(obj) in seen:
+            return
+        seen.add(id(obj))
+        if hasattr(obj, "n_jobs"):
+            try:
+                obj.n_jobs = 1
+            except Exception:
+                pass
+        for attribute in ("estimator", "base_estimator", "calibrated_classifiers_", "estimators_"):
+            child = getattr(obj, attribute, None)
+            if isinstance(child, (list, tuple)):
+                for item in child:
+                    visit(item)
+            elif child is not None and not isinstance(child, (str, int, float)):
+                visit(child)
+
+    visit(model)
+    return model
+
+
+@lru_cache(maxsize=4)
+def _tree_explainer(model_id: int):
+    import shap
+
+    bundle = _get_real_model_bundle()
+    return shap.TreeExplainer(bundle.explanation_model) if bundle else None
+
+
 def build_ml_analysis(
     extracted_features: dict[str, object],
     content_analysis: dict[str, object],
@@ -411,8 +446,8 @@ def _get_real_model_bundle() -> _RealModelBundle | None:
                 "explanation_model",
             }.issubset(artifact):
                 return _RealModelBundle(
-                    probability_model=artifact["probability_model"],
-                    explanation_model=artifact["explanation_model"],
+                    probability_model=_single_threaded(artifact["probability_model"]),
+                    explanation_model=_single_threaded(artifact["explanation_model"]),
                     report=cached_report,
                 )
         except Exception:
@@ -596,8 +631,8 @@ def _get_real_model_bundle() -> _RealModelBundle | None:
     _append_report_history(report_payload)
 
     return _RealModelBundle(
-        probability_model=probability_model,
-        explanation_model=explanation_model,
+        probability_model=_single_threaded(probability_model),
+        explanation_model=_single_threaded(explanation_model),
         report=report_payload,
     )
 
@@ -781,7 +816,7 @@ def _build_shap_explanation(explanation_model, vector_array) -> list[dict[str, o
     import numpy as np
     import shap
 
-    explainer = shap.TreeExplainer(explanation_model)
+    explainer = _tree_explainer(id(explanation_model)) or shap.TreeExplainer(explanation_model)
     shap_values = explainer.shap_values(vector_array.reshape(1, -1))
     contributions = _extract_positive_class_shap_values(shap_values)
     max_strength = max((abs(value) for value in contributions), default=0.0)

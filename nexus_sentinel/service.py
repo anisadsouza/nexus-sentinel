@@ -6,9 +6,11 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+import threading
 from typing import Callable
 
 from nexus_sentinel.detector import analyze_url_with_live_checks
+from nexus_sentinel.store import Store
 
 
 LiveFetcher = Callable[[str], tuple[dict[str, object], dict[str, object]]]
@@ -39,36 +41,63 @@ class AnalysisService:
         self,
         storage_path: str | Path | None = None,
         live_fetcher: LiveFetcher | None = None,
+        legacy_json_path: str | Path | None = None,
     ) -> None:
-        self._storage_path = Path(storage_path) if storage_path else None
+        db_path, implied_legacy_path = _resolve_storage_paths(storage_path)
+        legacy_json_path = Path(legacy_json_path) if legacy_json_path else implied_legacy_path
+        self._store = Store(db_path)
         self._live_fetcher = live_fetcher
+        self._lock = threading.RLock()
+        if legacy_json_path is not None:
+            self._import_legacy_json(legacy_json_path)
         self._records = self._load_records()
+        # Running count per similar group, so each analysis is O(1) instead
+        # of scanning the whole history.
+        self._group_counts: Counter[str] = Counter(
+            record.similar_group_id for record in self._records
+        )
+
+    @property
+    def store(self) -> Store:
+        return self._store
+
+    @property
+    def has_live_fetcher(self) -> bool:
+        return self._live_fetcher is not None
 
     def analyze(self, url: str, save: bool = True) -> AnalysisRecord:
-        record = self._build_record(url, save=save, comparison_records=self._records)
+        record = self._build_record(url, save=save, group_counts=self._group_counts)
         if save:
-            self._records.append(record)
-            self._save_records()
+            self.save_records([record])
         return record
 
     def analyze_batch(self, urls: list[str], save: bool = True) -> list[AnalysisRecord]:
-        working_records = list(self._records)
+        with self._lock:
+            working_counts = Counter(self._group_counts)
         results: list[AnalysisRecord] = []
 
         for url in urls:
-            record = self._build_record(
-                url,
-                save=save,
-                comparison_records=working_records,
-            )
+            record = self._build_record(url, save=save, group_counts=working_counts)
             results.append(record)
-            working_records.append(record)
+            working_counts[record.similar_group_id] += 1
 
         if save and results:
-            self._records.extend(results)
-            self._save_records()
+            self.save_records(results)
 
         return results
+
+    def build_record(self, url: str, save: bool, live: bool = True) -> AnalysisRecord:
+        """Analyze one URL without persisting it (used by background jobs).
+        `live=False` skips network inspection for fast bulk triage."""
+        return self._build_record(url, save=save, group_counts=self._group_counts, live=live)
+
+    def save_records(self, records: list[AnalysisRecord]) -> None:
+        if not records:
+            return
+        with self._lock:
+            self._store.insert_scans([record.to_dict() for record in records])
+            self._records.extend(records)
+            self._group_counts.update(record.similar_group_id for record in records)
 
     def list_similar_groups(
         self, records: list[AnalysisRecord] | None = None
@@ -194,60 +223,34 @@ class AnalysisService:
             ),
         }
 
-    def _load_records(self) -> list[AnalysisRecord]:
-        if not self._storage_path or not self._storage_path.exists():
-            return []
-
-        payload = json.loads(self._storage_path.read_text(encoding="utf-8"))
-        return [
-            AnalysisRecord(
-                url=item["url"],
-                analyzed_at=item.get("analyzed_at", _timestamp_now()),
-                saved_to_history=bool(item.get("saved_to_history", True)),
-                risk_score=item["risk_score"],
-                classification=item["classification"],
-                risk_factors=tuple(item["risk_factors"]),
-                extracted_features=dict(item.get("extracted_features", {})),
-                score_breakdown=tuple(item.get("score_breakdown", ())),
-                content_analysis=dict(item.get("content_analysis", {})),
-                redirect_analysis=dict(item.get("redirect_analysis", {})),
-                ml_analysis=dict(item.get("ml_analysis", {})),
-                similar_group_id=item.get(
-                    "similar_group_id",
-                    _similar_group_id_for(dict(item.get("extracted_features", {}))),
-                ),
-                similar_group_size=item.get("similar_group_size", 1),
-            )
-            for item in payload
-        ]
-
-    def _save_records(self) -> None:
-        if not self._storage_path:
+    def _import_legacy_json(self, json_path: Path) -> None:
+        """One-time migration from the old JSON history file."""
+        if not json_path.exists() or self._store.count_scans() > 0:
             return
+        try:
+            payload = json.loads(json_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if isinstance(payload, list) and payload:
+            self._store.insert_scans(
+                [_record_from_dict(item).to_dict() for item in payload if isinstance(item, dict) and "url" in item]
+            )
 
-        self._storage_path.parent.mkdir(parents=True, exist_ok=True)
-        serialized = [record.to_dict() for record in self._records]
-        self._storage_path.write_text(
-            json.dumps(serialized, indent=2),
-            encoding="utf-8",
-        )
+    def _load_records(self) -> list[AnalysisRecord]:
+        return [_record_from_dict(item) for item in self._store.load_scan_dicts()]
 
     def _build_record(
         self,
         url: str,
         save: bool,
-        comparison_records: list[AnalysisRecord],
+        group_counts: Counter[str] | dict[str, int],
+        live: bool = True,
     ) -> AnalysisRecord:
-        detection = analyze_url_with_live_checks(url, live_fetcher=self._live_fetcher)
-        similar_group_id = _similar_group_id_for(detection.extracted_features)
-        similar_group_size = (
-            sum(
-                1
-                for record in comparison_records
-                if record.similar_group_id == similar_group_id
-            )
-            + 1
+        detection = analyze_url_with_live_checks(
+            url, live_fetcher=self._live_fetcher if live else None
         )
+        similar_group_id = _similar_group_id_for(detection.extracted_features)
+        similar_group_size = int(group_counts.get(similar_group_id, 0)) + 1
 
         return AnalysisRecord(
             url=url,
@@ -264,6 +267,43 @@ class AnalysisService:
             similar_group_id=similar_group_id,
             similar_group_size=similar_group_size,
         )
+
+
+def _resolve_storage_paths(
+    storage_path: str | Path | None,
+) -> tuple[Path | None, Path | None]:
+    """Map the configured storage path to (sqlite path, legacy json path).
+
+    A `.json` path (the old history format) is stored next to it as `.db`
+    and its contents are imported once.
+    """
+    if not storage_path:
+        return None, None
+    path = Path(storage_path)
+    if path.suffix.lower() == ".json":
+        return path.with_suffix(".db"), path
+    return path, None
+
+
+def _record_from_dict(item: dict[str, object]) -> AnalysisRecord:
+    return AnalysisRecord(
+        url=str(item["url"]),
+        analyzed_at=str(item.get("analyzed_at") or _timestamp_now()),
+        saved_to_history=bool(item.get("saved_to_history", True)),
+        risk_score=int(item["risk_score"]),
+        classification=str(item["classification"]),
+        risk_factors=tuple(item.get("risk_factors", ())),
+        extracted_features=dict(item.get("extracted_features", {})),
+        score_breakdown=tuple(item.get("score_breakdown", ())),
+        content_analysis=dict(item.get("content_analysis", {})),
+        redirect_analysis=dict(item.get("redirect_analysis", {})),
+        ml_analysis=dict(item.get("ml_analysis", {})),
+        similar_group_id=str(
+            item.get("similar_group_id")
+            or _similar_group_id_for(dict(item.get("extracted_features", {})))
+        ),
+        similar_group_size=int(item.get("similar_group_size", 1)),
+    )
 
 
 def _similar_group_id_for(features: dict[str, object]) -> str:
