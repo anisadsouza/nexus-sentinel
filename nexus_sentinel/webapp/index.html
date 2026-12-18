@@ -74,6 +74,9 @@
         <button type="button" class="workspace-tab" data-panel-target="threatlens-panel">
           ThreatLens
         </button>
+        <button type="button" class="workspace-tab" data-panel-target="campaigns-panel">
+          Campaigns
+        </button>
         <button type="button" class="workspace-tab" data-panel-target="tips-panel">
           Tips
         </button>
@@ -207,6 +210,33 @@
         </section>
       </section>
 
+      <section id="campaigns-panel" class="workspace-panel" hidden>
+        <div class="panel-head">
+          <div>
+            <p class="section-kicker">Campaigns</p>
+            <h2>Which domains share real infrastructure</h2>
+            <p class="panel-copy">
+              Domains are linked only by weighted evidence such as the same certificate, tracking ID, form collector or landing site.
+              Every link shows why it exists. Shared hosting and CDNs count as very weak evidence.
+            </p>
+          </div>
+        </div>
+        <form id="domain-lookup-form" class="domain-lookup-form">
+          <label for="domain-lookup-input" class="fact-label">Domain history</label>
+          <div class="domain-lookup-row">
+            <input id="domain-lookup-input" type="text" placeholder="example.com" autocomplete="off" />
+            <button type="submit" class="secondary">Show history</button>
+          </div>
+        </form>
+        <section id="domain-lookup-results" aria-live="polite"></section>
+        <section id="campaigns-results" aria-live="polite">
+          <article class="empty-state-card compact-empty-state">
+            <p class="section-kicker">Campaigns</p>
+            <p class="empty-state-copy">Open this tab to build the relationship graph.</p>
+          </article>
+        </section>
+      </section>
+
       <section id="tips-panel" class="workspace-panel" hidden>
         <div class="panel-head">
           <div>
@@ -264,5 +294,6 @@
     </main>
 
     <script src="/app.js"></script>
+    <script src="/campaigns.js"></script>
   </body>
 </html>

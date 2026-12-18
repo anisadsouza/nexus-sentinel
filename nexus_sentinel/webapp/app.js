@@ -525,6 +525,13 @@ function renderResult(data) {
       </details>
 
       <details class="advanced-details">
+        <summary>Related infrastructure</summary>
+        <div class="advanced-section-content">
+          ${typeof buildRelationshipSection === "function" ? buildRelationshipSection(data.relationships) : ""}
+        </div>
+      </details>
+
+      <details class="advanced-details">
         <summary>Extra check</summary>
         <div class="advanced-section-content">
           <div class="ml-summary">${buildCompactMlSummary(mlAnalysis, data.classification, data.risk_score)}</div>

@@ -1,0 +1,463 @@
+// Campaigns tab: evidence-based infrastructure campaigns, explanations,
+// timelines, domain history and a relationship graph.
+// Relies on helpers defined in app.js (esc, buildEmptyStateCard,
+// formatTimestamp, sentenceCase, statusClass, buildFactItem).
+
+const campaignsPanel = document.getElementById("campaigns-results");
+const campaignsTab = document.querySelector('[data-panel-target="campaigns-panel"]');
+const domainLookupForm = document.getElementById("domain-lookup-form");
+const domainLookupInput = document.getElementById("domain-lookup-input");
+const SVG_NS = "http://www.w3.org/2000/svg";
+const EVIDENCE_COLORS = {
+  telegram_bot: "#dc2626",
+  tracking_id: "#db2777",
+  form_collector: "#ea580c",
+  tls_certificate: "#7c3aed",
+  landing_domain: "#2563eb",
+  redirect_via: "#0284c7",
+  nameserver: "#0891b2",
+  dom_simhash: "#65a30d",
+  favicon: "#ca8a04",
+  ip: "#475569",
+  script_host: "#9333ea",
+  mail_server: "#64748b",
+};
+
+if (campaignsTab) {
+  campaignsTab.addEventListener("click", () => loadCampaigns());
+}
+if (domainLookupForm) {
+  domainLookupForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const domain = (domainLookupInput.value || "").trim().toLowerCase().replace(/^https?:\/\//, "").split("/")[0];
+    if (domain) {
+      loadDomainHistory(domain);
+    }
+  });
+}
+
+async function loadCampaigns() {
+  if (!campaignsPanel) {
+    return;
+  }
+  campaignsPanel.innerHTML = buildEmptyStateCard("Campaigns", "", "Building the relationship graph…", true);
+  try {
+    const response = await fetch("/api/campaigns");
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error || "Could not load campaigns.");
+    }
+    renderCampaignList(data.campaigns || [], data.overview || {});
+  } catch (error) {
+    campaignsPanel.innerHTML = `<p class="error">${esc(error.message)}</p>`;
+  }
+}
+
+function renderCampaignList(campaigns, overview) {
+  const metrics = [
+    ["Campaigns", overview.campaigns || 0],
+    ["Phishing campaigns", overview.phishing_campaigns || 0],
+    ["Linked domains", overview.linked_domains || 0],
+    ["Strong links", overview.strong_links || 0],
+  ];
+  const cards = campaigns.length
+    ? campaigns
+        .map(
+          (campaign) => `
+            <button type="button" class="campaign-card" data-campaign-id="${esc(campaign.id)}">
+              <div class="campaign-card-head">
+                <span class="risk-pill ${campaignToneClass(campaign.verdict)}">${esc(campaignVerdictShort(campaign.verdict))}</span>
+                <span class="meta-pill">${esc(campaign.size)} domains</span>
+                <span class="meta-pill">max risk ${esc(campaign.max_risk)}</span>
+              </div>
+              <p class="factor-title">${esc(campaign.domains.slice(0, 3).join(", "))}${campaign.domains.length > 3 ? ` +${campaign.domains.length - 3}` : ""}</p>
+              <p class="factor-impact">Linked by ${esc((campaign.linking_evidence || []).map((item) => item.label.toLowerCase()).join(", ") || "shared infrastructure")}</p>
+              <p class="factor-impact">${esc(formatTimestamp(campaign.first_seen))} → ${esc(formatTimestamp(campaign.last_seen))}${campaign.brands && campaign.brands.length ? ` · targets ${esc(campaign.brands.join(", "))}` : ""}</p>
+            </button>
+          `
+        )
+        .join("")
+    : buildEmptyStateCard(
+        "No campaigns yet",
+        "No linked infrastructure found",
+        "Campaigns appear when saved live scans share real evidence: the same certificate, tracking ID, form collector, Telegram bot, landing site, or a template plus another signal. Run live checks with “Save to history” to build the graph."
+      );
+
+  campaignsPanel.innerHTML = `
+    <div class="batch-summary-cards">
+      ${metrics.map(([label, value]) => `<div class="batch-summary-card"><p class="fact-label">${esc(label)}</p><p class="batch-summary-value">${esc(Number(value).toLocaleString())}</p></div>`).join("")}
+    </div>
+    <p class="helper-copy">${esc("Campaigns group domains by shared infrastructure evidence. Shared hosting or CDN infrastructure is treated as very weak evidence, and no single DNS, TLS or page signal proves malicious intent.")}</p>
+    <div class="campaign-list">${cards}</div>
+    <div id="campaign-detail"></div>
+  `;
+  campaignsPanel.querySelectorAll(".campaign-card").forEach((card) => {
+    card.addEventListener("click", () => loadCampaignDetail(card.dataset.campaignId));
+  });
+}
+
+async function loadCampaignDetail(campaignId) {
+  const detail = document.getElementById("campaign-detail");
+  if (!detail) {
+    return;
+  }
+  detail.innerHTML = buildEmptyStateCard("Campaign", "", "Loading campaign evidence…", true);
+  try {
+    const [campaignResponse, graphResponse] = await Promise.all([
+      fetch(`/api/campaigns/${encodeURIComponent(campaignId)}`),
+      fetch(`/api/campaigns/${encodeURIComponent(campaignId)}/graph`),
+    ]);
+    const campaignData = await campaignResponse.json();
+    const graphData = await graphResponse.json();
+    if (!campaignResponse.ok) {
+      throw new Error(campaignData.error || "Could not load the campaign.");
+    }
+    renderCampaignDetail(detail, campaignData.campaign, graphData.graph);
+    detail.scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (error) {
+    detail.innerHTML = `<p class="error">${esc(error.message)}</p>`;
+  }
+}
+
+function renderCampaignDetail(container, campaign, graph) {
+  container.innerHTML = `
+    <article class="campaign-detail">
+      <div class="campaign-detail-head">
+        <div>
+          <p class="section-kicker">Campaign ${esc(campaign.id)}</p>
+          <h3 class="empty-state-title">${esc(campaign.verdict_label)}</h3>
+          <p class="factor-impact">${esc(campaign.size)} domains · ${esc(campaign.links)} evidence links · first seen ${esc(formatTimestamp(campaign.first_seen))}</p>
+        </div>
+      </div>
+      <p class="campaign-caveat">${esc(campaign.caveat)}</p>
+
+      <section>
+        <p class="section-kicker">Relationship graph</p>
+        <p class="helper-copy">Circles are domains (coloured by verdict). Diamonds are the shared evidence that connects them. Drag to rearrange.</p>
+        <div class="graph-canvas" id="campaign-graph"></div>
+      </section>
+
+      <section>
+        <p class="section-kicker">Why these domains are linked</p>
+        <div class="link-list">${(campaign.links || []).slice(0, 30).map(buildLinkCard).join("")}</div>
+      </section>
+
+      <section>
+        <p class="section-kicker">Members</p>
+        <div class="batch-table-wrap">
+          <table class="batch-table">
+            <thead><tr><th>Domain</th><th>Latest verdict</th><th>Max risk</th><th>First seen</th><th>Scans</th><th></th></tr></thead>
+            <tbody>
+              ${(campaign.members || [])
+                .map(
+                  (member) => `
+                    <tr>
+                      <td>${esc(member.domain)}</td>
+                      <td><span class="risk-pill ${statusClass(member.classification)}">${esc(sentenceCase(member.classification || "unknown"))}</span></td>
+                      <td>${esc(member.max_risk ?? "—")}</td>
+                      <td>${esc(formatTimestamp(member.first_seen))}</td>
+                      <td>${esc(member.scan_count ?? 0)}</td>
+                      <td><button type="button" class="secondary history-button" data-domain="${esc(member.domain)}">History</button></td>
+                    </tr>
+                  `
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section>
+        <p class="section-kicker">Shared values</p>
+        <div class="fact-grid">
+          ${(campaign.shared_values || [])
+            .slice(0, 16)
+            .map((item) => buildFactItem([`${item.label}${item.commodity ? " (shared provider, weak)" : ""}`, `${item.value} · ${item.members} domains`]))
+            .join("") || '<p class="content-note">No shared values.</p>'}
+        </div>
+      </section>
+
+      <section>
+        <p class="section-kicker">Timeline</p>
+        ${buildTimeline(campaign.timeline || [])}
+      </section>
+      <div id="domain-history-detail"></div>
+    </article>
+  `;
+  container.querySelectorAll(".history-button").forEach((button) => {
+    button.addEventListener("click", () => loadDomainHistory(button.dataset.domain, "domain-history-detail"));
+  });
+  renderGraph(document.getElementById("campaign-graph"), graph);
+}
+
+function buildLinkCard(link) {
+  return `
+    <div class="link-card">
+      <div class="link-card-head">
+        <p class="factor-title">${esc(link.a)} ↔ ${esc(link.b)}</p>
+        <span class="risk-pill ${link.strength === "strong" ? "status-phishing" : "status-suspicious"}">${esc(sentenceCase(link.strength))} · ${esc(Math.round(link.score * 100))}%</span>
+      </div>
+      <ul class="evidence-list">
+        ${(link.evidence || [])
+          .map(
+            (item) => `
+              <li class="${item.commodity ? "evidence-weak" : ""}">
+                <span class="evidence-weight">${esc(Math.round(item.weight * 100))}%</span>
+                <span><strong>${esc(item.label)}</strong> · <code>${esc(item.value)}</code><br><span class="factor-impact">${esc(item.reason)}</span></span>
+              </li>
+            `
+          )
+          .join("")}
+      </ul>
+    </div>
+  `;
+}
+
+function buildTimeline(events) {
+  if (!events.length) {
+    return '<p class="content-note">No timeline events yet. Re-scanning domains over time records infrastructure changes.</p>';
+  }
+  return `
+    <ol class="timeline">
+      ${events
+        .slice(0, 80)
+        .map(
+          (event) => `
+            <li class="timeline-item timeline-${esc(timelineTone(event.type))}">
+              <p class="fact-label">${esc(formatTimestamp(event.at))} · ${esc(String(event.type).replaceAll("_", " "))}</p>
+              <p class="factor-impact">${esc(event.description)}</p>
+            </li>
+          `
+        )
+        .join("")}
+    </ol>
+  `;
+}
+
+async function loadDomainHistory(domain, targetId = null) {
+  const target = targetId ? document.getElementById(targetId) : document.getElementById("domain-lookup-results");
+  if (!target) {
+    return;
+  }
+  target.innerHTML = buildEmptyStateCard("History", "", `Loading ${domain}…`, true);
+  try {
+    const [historyResponse, relatedResponse] = await Promise.all([
+      fetch(`/api/domains/${encodeURIComponent(domain)}/history`),
+      fetch(`/api/domains/${encodeURIComponent(domain)}/related`),
+    ]);
+    const history = (await historyResponse.json()).history || {};
+    const related = (await relatedResponse.json()).related || [];
+    if (!history.found) {
+      target.innerHTML = buildEmptyStateCard("History", "Not in saved history", `${domain} has no saved scans yet. Save a live scan to start tracking it.`, true);
+      return;
+    }
+    const values = history.values || {};
+    const valueRows = Object.entries(values)
+      .filter(([kind]) => !["brand_target"].includes(kind))
+      .map(([kind, spans]) => buildFactItem([kind.replaceAll("_", " "), spans.map((span) => `${span.value} (${formatShortDate(span.first_seen)}–${formatShortDate(span.last_seen)})`).slice(0, 4).join(", ")]))
+      .join("");
+    target.innerHTML = `
+      <article class="campaign-detail">
+        <p class="section-kicker">Domain history</p>
+        <h3 class="empty-state-title">${esc(history.domain)}</h3>
+        <p class="factor-impact">${esc(history.scan_count)} saved scans (${esc(history.live_scan_count)} live) · first seen ${esc(formatTimestamp(history.first_seen))} · latest verdict ${esc(history.latest_classification)}${history.campaign_id ? ` · part of ${esc(history.campaign_id)}` : ""}</p>
+        <section><p class="section-kicker">Observed infrastructure</p><div class="fact-grid">${valueRows || '<p class="content-note">No live infrastructure recorded yet.</p>'}</div></section>
+        <section><p class="section-kicker">Changes over time</p>${buildTimeline(history.events || [])}</section>
+        <section><p class="section-kicker">Related domains</p><div class="link-list">${related.length ? related.map((item) => buildLinkCard({ ...item, a: history.domain, b: item.domain })).join("") : '<p class="content-note">No linked domains in saved history.</p>'}</div></section>
+      </article>
+    `;
+  } catch (error) {
+    target.innerHTML = `<p class="error">${esc(error.message)}</p>`;
+  }
+}
+
+// Shown inside the single-link result (called from app.js).
+function buildRelationshipSection(relationships) {
+  if (!relationships || !relationships.domain) {
+    return '<p class="content-note">Relationship checks were not available for this link.</p>';
+  }
+  const related = relationships.related || [];
+  if (!related.length) {
+    return `<p class="content-note">No saved domain shares meaningful infrastructure with ${esc(relationships.domain)}${relationships.weak_overlaps ? ` (${esc(relationships.weak_overlaps)} weak overlap(s), such as shared hosting, were ignored)` : ""}. Relationships use live evidence from saved scans.</p>`;
+  }
+  const campaigns = (relationships.campaigns || [])
+    .map((campaign) => `<span class="risk-pill ${campaignToneClass(campaign.verdict)}">${esc(campaignVerdictShort(campaign.verdict))} · ${esc(campaign.size)} domains</span>`)
+    .join(" ");
+  return `
+    ${campaigns ? `<p class="factor-impact">Connected to: ${campaigns}</p>` : ""}
+    <div class="link-list">${related.map((item) => buildLinkCard({ ...item, a: relationships.domain, b: item.domain })).join("")}</div>
+    <p class="campaign-caveat">${esc(relationships.caveat)}</p>
+  `;
+}
+
+function campaignVerdictShort(verdict) {
+  return { phishing_campaign: "Phishing campaign", suspicious_cluster: "Suspicious cluster", related_infrastructure: "Related infrastructure" }[verdict] || "Related";
+}
+
+function campaignToneClass(verdict) {
+  return verdict === "phishing_campaign" ? "status-phishing" : verdict === "suspicious_cluster" ? "status-suspicious" : "status-safe";
+}
+
+function timelineTone(type) {
+  if (["verdict_changed", "new_target_brand", "page_online"].includes(type)) {
+    return "alert";
+  }
+  if (["first_seen", "campaign_started", "domain_joined"].includes(type)) {
+    return "start";
+  }
+  return "change";
+}
+
+// ---- Force-directed SVG graph (no external libraries) ----
+function renderGraph(container, graph) {
+  if (!container) {
+    return;
+  }
+  container.replaceChildren();
+  const nodes = (graph && graph.nodes) || [];
+  const edges = (graph && graph.edges) || [];
+  if (!nodes.length) {
+    container.textContent = "No graph data.";
+    return;
+  }
+  const width = container.clientWidth || 800;
+  const height = Math.max(360, Math.min(620, 140 + nodes.length * 14));
+  const index = new Map(nodes.map((node, i) => [node.id, i]));
+  const positions = nodes.map((_node, i) => {
+    const angle = (2 * Math.PI * i) / nodes.length;
+    return { x: width / 2 + Math.cos(angle) * width * 0.3, y: height / 2 + Math.sin(angle) * height * 0.3, vx: 0, vy: 0 };
+  });
+  const links = edges.filter((edge) => index.has(edge.source) && index.has(edge.target)).map((edge) => ({ ...edge, s: index.get(edge.source), t: index.get(edge.target) }));
+
+  for (let step = 0; step < 300; step += 1) {
+    const cooling = 1 - step / 300;
+    for (let i = 0; i < nodes.length; i += 1) {
+      for (let j = i + 1; j < nodes.length; j += 1) {
+        const dx = positions[i].x - positions[j].x;
+        const dy = positions[i].y - positions[j].y;
+        const distanceSq = Math.max(dx * dx + dy * dy, 25);
+        const force = 2600 / distanceSq;
+        const distance = Math.sqrt(distanceSq);
+        positions[i].vx += (dx / distance) * force;
+        positions[i].vy += (dy / distance) * force;
+        positions[j].vx -= (dx / distance) * force;
+        positions[j].vy -= (dy / distance) * force;
+      }
+    }
+    links.forEach((link) => {
+      const a = positions[link.s];
+      const b = positions[link.t];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const distance = Math.max(Math.sqrt(dx * dx + dy * dy), 1);
+      const force = (distance - 90) * 0.02;
+      a.vx += (dx / distance) * force;
+      a.vy += (dy / distance) * force;
+      b.vx -= (dx / distance) * force;
+      b.vy -= (dy / distance) * force;
+    });
+    positions.forEach((p) => {
+      p.vx += (width / 2 - p.x) * 0.002;
+      p.vy += (height / 2 - p.y) * 0.002;
+      p.x = Math.min(width - 30, Math.max(30, p.x + p.vx * cooling));
+      p.y = Math.min(height - 20, Math.max(20, p.y + p.vy * cooling));
+      p.vx *= 0.6;
+      p.vy *= 0.6;
+    });
+  }
+
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("class", "graph-svg");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "Relationship graph of domains and shared evidence");
+  const lineElements = links.map((link) => {
+    const line = document.createElementNS(SVG_NS, "line");
+    line.setAttribute("class", "graph-edge");
+    line.setAttribute("stroke", EVIDENCE_COLORS[link.kind] || "#94a3b8");
+    line.setAttribute("stroke-width", String(1 + link.weight * 3));
+    svg.appendChild(line);
+    return line;
+  });
+  const nodeElements = nodes.map((node, i) => {
+    const group = document.createElementNS(SVG_NS, "g");
+    group.setAttribute("class", `graph-node graph-${node.type}`);
+    const title = document.createElementNS(SVG_NS, "title");
+    title.textContent = node.type === "domain" ? `${node.label} · ${node.classification || "unknown"} · max risk ${node.max_risk ?? "?"}` : `${node.label} (weight ${node.weight})`;
+    group.appendChild(title);
+    let shape;
+    if (node.type === "domain") {
+      shape = document.createElementNS(SVG_NS, "circle");
+      shape.setAttribute("r", node.focus ? "13" : "10");
+      shape.setAttribute("class", `graph-domain-shape graph-${node.classification || "unknown"}`);
+    } else {
+      shape = document.createElementNS(SVG_NS, "rect");
+      shape.setAttribute("width", "12");
+      shape.setAttribute("height", "12");
+      shape.setAttribute("x", "-6");
+      shape.setAttribute("y", "-6");
+      shape.setAttribute("transform", "rotate(45)");
+      shape.setAttribute("fill", EVIDENCE_COLORS[node.kind] || "#94a3b8");
+    }
+    group.appendChild(shape);
+    const text = document.createElementNS(SVG_NS, "text");
+    text.setAttribute("class", "graph-label");
+    text.setAttribute("x", "14");
+    text.setAttribute("y", "4");
+    const label = node.type === "domain" ? node.label : node.label.split(":")[0];
+    text.textContent = label.length > 32 ? `${label.slice(0, 31)}…` : label;
+    group.appendChild(text);
+    enableDrag(group, svg, positions[i], update);
+    svg.appendChild(group);
+    return group;
+  });
+
+  function update() {
+    links.forEach((link, i) => {
+      lineElements[i].setAttribute("x1", positions[link.s].x);
+      lineElements[i].setAttribute("y1", positions[link.s].y);
+      lineElements[i].setAttribute("x2", positions[link.t].x);
+      lineElements[i].setAttribute("y2", positions[link.t].y);
+    });
+    nodeElements.forEach((element, i) => element.setAttribute("transform", `translate(${positions[i].x}, ${positions[i].y})`));
+  }
+  update();
+  container.appendChild(svg);
+
+  const legend = document.createElement("div");
+  legend.className = "graph-legend";
+  const kinds = [...new Set(links.map((link) => link.kind))];
+  kinds.forEach((kind) => {
+    const item = document.createElement("span");
+    item.className = "graph-legend-item";
+    const swatch = document.createElement("span");
+    swatch.className = "graph-legend-swatch";
+    swatch.style.background = EVIDENCE_COLORS[kind] || "#94a3b8";
+    item.appendChild(swatch);
+    item.appendChild(document.createTextNode(kind.replaceAll("_", " ")));
+    legend.appendChild(item);
+  });
+  container.appendChild(legend);
+}
+
+function enableDrag(element, svg, position, onMove) {
+  element.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    element.setPointerCapture(event.pointerId);
+    const move = (moveEvent) => {
+      const point = svg.createSVGPoint();
+      point.x = moveEvent.clientX;
+      point.y = moveEvent.clientY;
+      const local = point.matrixTransform(svg.getScreenCTM().inverse());
+      position.x = local.x;
+      position.y = local.y;
+      onMove();
+    };
+    const stop = () => {
+      element.removeEventListener("pointermove", move);
+      element.removeEventListener("pointerup", stop);
+    };
+    element.addEventListener("pointermove", move);
+    element.addEventListener("pointerup", stop);
+  });
+}
