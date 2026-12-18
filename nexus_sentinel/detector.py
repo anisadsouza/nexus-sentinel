@@ -263,9 +263,11 @@ def _score_features(
     return min(score, 100), factors, breakdown
 
 
+# Homoglyph and lookalike-character domains are near-certain impersonation
+# when the brand does not own them, so on their own they reach "suspicious".
 _IMPERSONATION_POINTS = {
-    "homoglyph": 30,
-    "lookalike_characters": 30,
+    "homoglyph": 35,
+    "lookalike_characters": 35,
     "typosquatting": 25,
     "combosquatting": 20,
     "tld_swap": 20,

@@ -24,6 +24,9 @@ dist/
 
 # Runtime data
 data/*.json
+data/*.db
+data/*.db-wal
+data/*.db-shm
 data/models/
 data/training/
 *.joblib

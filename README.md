@@ -19,15 +19,20 @@ Submit one URL and Nexus Sentinel returns:
 
 ### Batch CSV Analysis
 
-Upload a CSV file with up to 100 URLs and review the results together.
+Upload a CSV of URLs and it runs as a background job, so large lists are handled reliably:
 
-The batch workflow supports:
+- **Quick scan** (URL, impersonation and ML checks): up to 100,000 unique URLs per job, roughly 300+ URLs per second
+- **Live checks** (also visits each page and follows redirects): up to 2,000 URLs per job
+- live progress with processing rate and estimated time remaining
+- cancel at any time; results processed before cancelling are kept
+- jobs interrupted by a restart resume automatically
+- one failing URL is recorded and the job carries on
+- duplicate URLs removed automatically
+- results stored in SQLite chunk by chunk, so memory stays flat
+- server-side filtering, sorting and paging
+- full results streamed as CSV or JSON lines
 
-- summary cards
-- filtering and sorting
-- row-level explanations
-- CSV export of analyzed results
-- a sample CSV shortcut in the interface
+Limits can be changed with `NEXUS_SENTINEL_JOB_QUICK_MAX`, `NEXUS_SENTINEL_JOB_LIVE_MAX`, `NEXUS_SENTINEL_JOB_WORKERS` and `NEXUS_SENTINEL_JOB_CHUNK`. The older synchronous endpoint (`/api/analyze-batch`) remains for small lists of up to 100 URLs.
 
 ### ThreatLens
 
@@ -139,6 +144,10 @@ Remaining work:
 - responsive and mobile QA
 - final naming and wording polish
 
+## Safety
+
+Live inspection visits untrusted websites, so the fetcher only connects to public internet addresses. It pins each connection to the address it validated, re-checks every redirect, never forwards credentials embedded in a link, and caps response size, redirects and time. The dashboard escapes all page-derived text and sends a strict Content Security Policy. It also rejects unknown Host headers (DNS rebinding) and non-JSON POSTs (CSRF).
+
 ## Run Locally
 
 Create a virtual environment, install the base dependencies, and start the dashboard:
@@ -149,7 +158,7 @@ source .venv/bin/activate
 python -m nexus_sentinel.web
 ```
 
-The dashboard runs on `http://127.0.0.1:9010` by default and will try the next available port through `9029` if needed.
+The dashboard runs on `http://127.0.0.1:9010` by default and will try the next available port through `9029` if needed. Results are stored in `data/nexus_sentinel.db` (SQLite). Any older `data/analysis_history.json` history is imported automatically on first run.
 
 To analyze a single URL from the command line:
 
@@ -173,9 +182,13 @@ NexusSentinel/
 │   ├── __init__.py
 │   ├── cli.py
 │   ├── detector.py
+│   ├── domain_intel.py
+│   ├── jobs.py
 │   ├── live_checks.py
 │   ├── ml.py
+│   ├── netsafe.py
 │   ├── service.py
+│   ├── store.py
 │   ├── url_features.py
 │   ├── web.py
 │   └── webapp/
@@ -184,9 +197,13 @@ NexusSentinel/
 │       └── styles.css
 ├── tests/
 │   ├── test_detector.py
+│   ├── test_domain_intel.py
+│   ├── test_jobs.py
+│   ├── test_netsafe.py
 │   ├── test_service.py
 │   └── test_web.py
 ├── requirements-ml.txt
+├── ROADMAP.md
 └── README.md
 ```
 

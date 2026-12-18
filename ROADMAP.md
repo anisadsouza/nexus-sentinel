@@ -7,7 +7,8 @@ Status key: **Existing** (was already there), **Improved** (existing feature rew
 | Batch | Scope | Status |
 | ----- | ----- | ------ |
 | 1 | Domain intelligence and brand impersonation, SSRF-safe live fetching, web security hardening (XSS, CSP, CSRF, DNS rebinding, body limits, threaded server) | Done |
-| 2 | SQLite storage, DNS/TLS/RDAP infrastructure collection, website intelligence (forms, static JS, DOM fingerprint, tracking IDs) | Planned |
+| 2 | SQLite storage and reliable large-batch background jobs (chunked, resumable, cancellable, streamed exports); 25× faster scoring | Done |
+| 2b | DNS/TLS/RDAP infrastructure collection, website intelligence (forms, static JS, DOM fingerprint, tracking IDs) | Planned |
 | 3 | Infrastructure relationship graph, evidence-based campaigns, historical change tracking | Planned |
 | 4 | Explainable risk engine, investigation reports, STIX 2.1 export, threat-intel feeds | Planned |
 | 5 | Analyst feedback, cases, prioritisation, authentication and roles, audit log, monitoring and alerts, batch jobs | Planned |
@@ -38,8 +39,8 @@ Status key: **Existing** (was already there), **Improved** (existing feature rew
 | 13 | Authentication and role-based access control | Planned | Batch 5. |
 | 14 | Audit logs | Planned | Batch 5. |
 | 15 | Historical infrastructure tracking | Planned | Batch 3. |
-| 16 | Performance and scalability benchmarking | Planned | Batch 7. |
-| 17 | Automated and security testing | In progress | SSRF, redirect validation, credential stripping, security headers, Host-header and CSRF tests added. `python -m unittest` now discovers the test suite. |
+| 16 | Performance and scalability benchmarking | In progress | First measurements: quick-mode jobs run at ~300–380 URLs/s (20,001 URLs in 60 s end to end), CSV export of 20k rows streams in 0.2 s. A formal benchmark script is batch 7. |
+| 17 | Automated and security testing | In progress | SSRF, redirect validation, credential stripping, security headers, Host-header, CSRF and job reliability tests (failure isolation, cancellation, resume after restart, limits, CSV formula-injection) added. `python -m unittest` now discovers the suite (53 tests). |
 | 18 | Deployment and documentation | Planned | Batch 7. |
 
 ## Research extensions
@@ -55,4 +56,6 @@ Status key: **Existing** (was already there), **Improved** (existing feature rew
 
 - **Fixed in batch 1:** the live fetcher followed redirects to internal addresses (SSRF); page titles and URLs were rendered unescaped in the dashboard (stored XSS).
 - **Batch 6:** decision thresholds are tuned on the test set (leakage); page features are always `False` during training but used at inference (train/serve skew); the random split lets the same domain appear in both train and test; the README says RandomForest but the saved model is GradientBoosting.
-- **Batch 5:** the synchronous batch endpoint now accepts up to 100,000 URLs. Each URL is fetched live inside a single request, so large uploads need to move to background jobs with progress tracking.
+- **Fixed in batch 2:** large uploads no longer run inside one HTTP request. They are background jobs (quick mode up to 100,000 URLs, live mode up to 2,000), and the synchronous endpoint is back to 100. Every prediction started a thread pool (`n_jobs=-1`) and rebuilt the SHAP explainer, which made concurrent scoring about 25× slower. Similar-group counting scanned the whole history for each URL (quadratic) and now uses a running counter.
+- **Still open:** saved history is also kept in memory for ThreatLens. Saving very large jobs (tens of thousands of rows) into history raises memory use. Moving ThreatLens aggregation into SQL queries is planned. Private jobs (the default) are not affected.
+- **Batch 4:** the rule-score thresholds need recalibration. For example, `login…secure-update….top/verify` scores 34, just under "suspicious". Lookalike and homoglyph domains were raised to reach "suspicious" on their own in batch 2.
