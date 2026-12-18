@@ -12,7 +12,7 @@ from wsgiref.simple_server import WSGIServer, make_server
 
 from nexus_sentinel.jobs import JobError, JobManager
 from nexus_sentinel.live_checks import run_live_checks
-from nexus_sentinel import reports
+from nexus_sentinel import reports, stix_export
 from nexus_sentinel.weight_learning import status as review_learning_status
 from nexus_sentinel.ml import get_model_report
 from nexus_sentinel.service import AnalysisService
@@ -104,6 +104,8 @@ class DashboardApp:
             return self._handle_jobs(environ, start_response, path, method)
         if (path.startswith("/api/reports/") or path.startswith("/reports/")) and method == "GET":
             return self._handle_report(environ, start_response, path)
+        if path.startswith("/api/stix/") and method == "GET":
+            return self._handle_stix(environ, start_response, path)
         if path == "/api/feedback" or path.startswith("/api/feedback/"):
             return self._handle_feedback(environ, start_response, path, method)
         if path.startswith(("/api/campaigns", "/api/domains/", "/api/relationships")) and method == "GET":
@@ -368,6 +370,39 @@ class DashboardApp:
             )
             return [body]
         return self._json_response(start_response, 200, {"report": report})
+
+    def _handle_stix(self, environ: dict, start_response, path: str) -> list[bytes]:
+        """STIX 2.1 bundles: /api/stix/feed?range=7|30|all, /api/stix/domain/<d>, /api/stix/campaign/<id>; ?tlp=white|green|amber|red."""
+        query = parse_qs(environ.get("QUERY_STRING", ""))
+        tlp = (query.get("tlp") or ["amber"])[0].lower()
+        if tlp not in stix_export.TLP:
+            return self._json_response(start_response, 400, {"error": "tlp must be white, green, amber or red."})
+        parts = [part for part in path.split("/") if part][2:]  # after api/stix
+        if parts == ["feed"]:
+            bundle = stix_export.feed_bundle(self._service, _parse_range_days(query), tlp)
+            name = "feed"
+        elif len(parts) == 2 and parts[0] in ("domain", "campaign"):
+            subject = unquote(parts[1]).strip().lower()[:253]
+            builder = stix_export.domain_bundle if parts[0] == "domain" else stix_export.campaign_bundle
+            bundle = builder(self._service, subject, tlp)
+            name = f"{parts[0]}-" + "".join(ch if ch.isalnum() or ch in ".-_" else "_" for ch in subject)
+        else:
+            return self._json_response(start_response, 404, {"error": "Not found."})
+        if bundle is None:
+            return self._json_response(
+                start_response, 404, {"error": "Nothing to export: no saved phishing or suspicious results here (websites marked safe by a reviewer are never exported)."}
+            )
+        body = json.dumps(bundle, indent=2).encode("utf-8")
+        start_response(
+            "200 OK",
+            [
+                ("Content-Type", "application/stix+json;version=2.1"),
+                ("Content-Disposition", f'attachment; filename="nexus-sentinel-stix-{name}.json"'),
+                ("Content-Length", str(len(body))),
+                *SECURITY_HEADERS,
+            ],
+        )
+        return [body]
 
     def _latest_saved_record(self, url: str) -> dict[str, object] | None:
         if not url:
