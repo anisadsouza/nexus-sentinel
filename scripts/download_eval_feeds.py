@@ -3,14 +3,37 @@
 * PhishTank verified-online phishing URLs (with submission dates)
 * OpenPhish community feed (current phishing URLs)
 * Tranco top-1M list (popular legitimate domains)
+* External links cited in random Wikipedia articles (real legitimate deep
+  links: news articles, records, product and organisation pages)
+
+Usage:  python scripts/download_eval_feeds.py [--only wikipedia] [--wikipedia-batches 150]
 
 URLs are only downloaded as text for offline scoring; they are never visited.
 """
+import argparse
 import bz2
+from collections import Counter
 import io
+import json
 from pathlib import Path
+import sys
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from nexus_sentinel.netsafe import trusted_tls_context  # noqa: E402
+from nexus_sentinel.training import domain_of  # noqa: E402
+
+TLS = trusted_tls_context()
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--only", choices=["phishtank.csv", "openphish.txt", "tranco.csv", "wikipedia"])
+parser.add_argument("--wikipedia-batches", type=int, default=150, help="20 random articles per batch")
+parser.add_argument("--per-domain", type=int, default=2)
+args = parser.parse_args()
 
 OUT = Path(__file__).resolve().parent.parent / "data" / "external"
 OUT.mkdir(parents=True, exist_ok=True)
@@ -20,8 +43,10 @@ SOURCES = {
     "tranco.csv": "https://tranco-list.eu/top-1m.csv.zip",
 }
 for name, url in SOURCES.items():
+    if args.only and args.only != name:
+        continue
     request = urllib.request.Request(url, headers={"User-Agent": "nexus-sentinel-evaluation"})
-    with urllib.request.urlopen(request, timeout=120) as response:  # noqa: S310
+    with urllib.request.urlopen(request, timeout=120, context=TLS) as response:  # noqa: S310
         raw = response.read()
     if url.endswith(".bz2"):
         raw = bz2.decompress(raw)
@@ -30,3 +55,43 @@ for name, url in SOURCES.items():
             raw = archive.read(archive.namelist()[0])
     (OUT / name).write_bytes(raw)
     print(f"{name}: {len(raw):,} bytes")
+
+
+def wikipedia_links(batches: int, per_domain: int) -> list[str]:
+    api = "https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
+        {"action": "query", "generator": "random", "grnnamespace": 0, "grnlimit": 20,
+         "prop": "extlinks", "ellimit": 500, "format": "json"}
+    )
+    per = Counter()
+    links: list[str] = []
+    for _ in range(batches):
+        request = urllib.request.Request(api, headers={"User-Agent": "nexus-sentinel-evaluation/1.0"})
+        pages = None
+        for attempt in range(5):
+            try:
+                with urllib.request.urlopen(request, timeout=60, context=TLS) as response:  # noqa: S310
+                    pages = json.load(response).get("query", {}).get("pages", {})
+                break
+            except urllib.error.HTTPError as error:
+                if error.code != 429:
+                    raise
+                time.sleep(10 * (attempt + 1))  # rate limited: back off
+        if pages is None:
+            break
+        for page in pages.values():
+            for item in page.get("extlinks", []):
+                url = item.get("*", "")
+                if not url.startswith(("http://", "https://")) or "archive.org" in url:
+                    continue
+                domain = domain_of(url)
+                if per[domain] < per_domain:
+                    per[domain] += 1
+                    links.append(url)
+        time.sleep(2.0)  # be polite to the public API
+    return links
+
+
+if args.only in (None, "wikipedia"):
+    links = wikipedia_links(args.wikipedia_batches, args.per_domain)
+    (OUT / "wikipedia_links.txt").write_text("\n".join(links) + "\n", encoding="utf-8")
+    print(f"wikipedia_links.txt: {len(links):,} links")
