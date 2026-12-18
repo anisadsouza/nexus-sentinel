@@ -57,6 +57,7 @@ function renderCampaignList(campaigns, overview) {
   const metrics = [
     ["Campaigns", overview.campaigns || 0],
     ["Phishing campaigns", overview.phishing_campaigns || 0],
+    ["Active", overview.active_campaigns || 0],
     ["Linked domains", overview.linked_domains || 0],
     ["Strong links", overview.strong_links || 0],
   ];
@@ -67,6 +68,8 @@ function renderCampaignList(campaigns, overview) {
             <button type="button" class="campaign-card" data-campaign-id="${esc(campaign.id)}">
               <div class="campaign-card-head">
                 <span class="risk-pill ${campaignToneClass(campaign.verdict)}">${esc(campaignVerdictShort(campaign.verdict))}</span>
+                <span class="meta-pill">Priority ${esc(campaign.priority ?? 0)}</span>
+                <span class="meta-pill campaign-status-${esc(campaign.status || "unknown")}">${esc(sentenceCase(campaign.status || "unknown"))}</span>
                 <span class="meta-pill">${esc(campaign.size)} domains</span>
                 <span class="meta-pill">max risk ${esc(campaign.max_risk)}</span>
               </div>
@@ -126,9 +129,17 @@ function renderCampaignDetail(container, campaign, graph) {
         <div>
           <p class="section-kicker">Campaign ${esc(campaign.id)}</p>
           <h3 class="empty-state-title">${esc(campaign.verdict_label)}</h3>
-          <p class="factor-impact">${esc(campaign.size)} domains · ${esc((campaign.links || []).length)} evidence links · first seen ${esc(formatTimestamp(campaign.first_seen))}</p>
+          <p class="factor-impact">${esc(campaign.size)} domains · ${esc((campaign.links || []).length)} evidence links · first seen ${esc(formatTimestamp(campaign.first_seen))} · ${esc(sentenceCase(campaign.status || "unknown"))}</p>
+        </div>
+        <div class="report-links">
+          <a class="report-link" href="/reports/campaign/${encodeURIComponent(campaign.id)}" target="_blank" rel="noopener">Investigation report</a>
+          <a class="report-link" href="/api/reports/campaign/${encodeURIComponent(campaign.id)}?format=md">Markdown</a>
         </div>
       </div>
+      <section>
+        <p class="section-kicker">Priority ${esc(campaign.priority ?? 0)} / 100</p>
+        <ul class="evidence-notes">${(campaign.priority_reasons || []).map((item) => `<li>+${esc(item.points)} · ${esc(item.reason)}</li>`).join("")}</ul>
+      </section>
       <p class="campaign-caveat">${esc(campaign.caveat)}</p>
 
       <section>
@@ -146,7 +157,7 @@ function renderCampaignDetail(container, campaign, graph) {
         <p class="section-kicker">Members</p>
         <div class="batch-table-wrap">
           <table class="batch-table">
-            <thead><tr><th>Domain</th><th>Latest verdict</th><th>Max risk</th><th>First seen</th><th>Scans</th><th></th></tr></thead>
+            <thead><tr><th>Domain</th><th>Latest verdict</th><th>Analyst</th><th>Max risk</th><th>First seen</th><th>Scans</th><th></th></tr></thead>
             <tbody>
               ${(campaign.members || [])
                 .map(
@@ -154,6 +165,7 @@ function renderCampaignDetail(container, campaign, graph) {
                     <tr>
                       <td>${esc(member.domain)}</td>
                       <td><span class="risk-pill ${statusClass(member.classification)}">${esc(sentenceCase(member.classification || "unknown"))}</span></td>
+                      <td>${member.analyst_label ? `<span class="risk-pill ${member.analyst_label === "phishing" ? "status-phishing" : "status-safe"}">${esc(sentenceCase(member.analyst_label))}</span>` : "—"}</td>
                       <td>${esc(member.max_risk ?? "—")}</td>
                       <td>${esc(formatTimestamp(member.first_seen))}</td>
                       <td>${esc(member.scan_count ?? 0)}</td>
@@ -260,6 +272,10 @@ async function loadDomainHistory(domain, targetId = null) {
       <article class="campaign-detail">
         <p class="section-kicker">Domain history</p>
         <h3 class="empty-state-title">${esc(history.domain)}</h3>
+        <div class="report-links">
+          <a class="report-link" href="/reports/domain/${encodeURIComponent(history.domain)}" target="_blank" rel="noopener">Investigation report</a>
+          <a class="report-link" href="/api/reports/domain/${encodeURIComponent(history.domain)}?format=md">Markdown</a>
+        </div>
         <p class="factor-impact">${esc(history.scan_count)} saved scans (${esc(history.live_scan_count)} live) · first seen ${esc(formatTimestamp(history.first_seen))} · latest verdict ${esc(history.latest_classification)}${history.campaign_id ? ` · part of ${esc(history.campaign_id)}` : ""}</p>
         <section><p class="section-kicker">Observed infrastructure</p><div class="fact-grid">${valueRows || '<p class="content-note">No live infrastructure recorded yet.</p>'}</div></section>
         <section><p class="section-kicker">Changes over time</p>${buildTimeline(history.events || [])}</section>
@@ -291,11 +307,11 @@ function buildRelationshipSection(relationships) {
 }
 
 function campaignVerdictShort(verdict) {
-  return { phishing_campaign: "Phishing campaign", suspicious_cluster: "Suspicious cluster", related_infrastructure: "Related infrastructure" }[verdict] || "Related";
+  return { confirmed_phishing_campaign: "Confirmed phishing", phishing_campaign: "Phishing campaign", suspicious_cluster: "Suspicious cluster", related_infrastructure: "Related infrastructure" }[verdict] || "Related";
 }
 
 function campaignToneClass(verdict) {
-  return verdict === "phishing_campaign" ? "status-phishing" : verdict === "suspicious_cluster" ? "status-suspicious" : "status-safe";
+  return verdict === "phishing_campaign" || verdict === "confirmed_phishing_campaign" ? "status-phishing" : verdict === "suspicious_cluster" ? "status-suspicious" : "status-safe";
 }
 
 function timelineTone(type) {
@@ -459,5 +475,144 @@ function enableDrag(element, svg, position, onMove) {
     };
     element.addEventListener("pointermove", move);
     element.addEventListener("pointerup", stop);
+  });
+}
+
+
+// ---- Analyst feedback (batch 5) ----
+const feedbackPanel = document.getElementById("feedback-results");
+const feedbackTab = document.querySelector('[data-panel-target="feedback-panel"]');
+if (feedbackTab) {
+  feedbackTab.addEventListener("click", () => loadFeedback());
+}
+
+// Shown under the single-link result (called from app.js).
+function buildAnalystSection(data) {
+  const engine = data.risk_engine || {};
+  const domain = (data.extracted_features && data.extracted_features.registered_domain) || "";
+  const current = engine.analyst
+    ? `<p class="factor-impact">Current analyst verdict: <strong>${esc(engine.analyst.label)}</strong> (${esc(engine.analyst.scope)})${engine.analyst.note ? ` · ${esc(engine.analyst.note)}` : ""}</p>`
+    : '<p class="factor-impact">Confirm or correct this verdict. Your label overrides the automatic result on later scans, is shown in campaigns and reports, and can be exported to retrain the model.</p>';
+  const reportLinks = data.saved_to_history && domain
+    ? `<div class="report-links"><a class="report-link" href="/reports/domain/${encodeURIComponent(domain)}" target="_blank" rel="noopener">Investigation report</a><a class="report-link" href="/api/reports/domain/${encodeURIComponent(domain)}?format=md">Markdown</a></div>`
+    : '<p class="content-note">Save the scan to history to build an investigation report for this domain.</p>';
+  return `
+    <section class="result-card analyst-card" data-feedback-url="${esc(data.url)}" data-engine-classification="${esc((engine.automatic && engine.automatic.classification) || data.classification)}" data-engine-probability="${esc(engine.probability ?? "")}">
+      <div class="engine-head">
+        <div>
+          <p class="section-kicker">Analyst decision</p>
+          ${current}
+        </div>
+        ${reportLinks}
+      </div>
+      <div class="analyst-form">
+        <select class="analyst-scope" aria-label="Apply to">
+          <option value="url">This URL only</option>
+          <option value="domain">Whole domain${domain ? ` (${esc(domain)})` : ""}</option>
+        </select>
+        <input class="analyst-note" type="text" maxlength="1000" placeholder="Note (optional): why?" aria-label="Note">
+        <button type="button" class="secondary analyst-button" data-label="phishing">Confirm phishing</button>
+        <button type="button" class="secondary analyst-button" data-label="legitimate">Mark legitimate</button>
+      </div>
+      <p class="form-message muted analyst-message"></p>
+    </section>
+  `;
+}
+
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest(".analyst-button");
+  if (!button) {
+    return;
+  }
+  const card = button.closest(".analyst-card");
+  const message = card.querySelector(".analyst-message");
+  button.disabled = true;
+  try {
+    const response = await fetch("/api/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: card.dataset.feedbackUrl,
+        label: button.dataset.label,
+        scope: card.querySelector(".analyst-scope").value,
+        note: card.querySelector(".analyst-note").value,
+        engine_classification: card.dataset.engineClassification,
+        engine_probability: card.dataset.engineProbability ? Number(card.dataset.engineProbability) : null,
+      }),
+    });
+    const payload = await response.json();
+    if (!response.ok) {
+      throw new Error(payload.error || "Could not save the decision.");
+    }
+    message.textContent = `Saved: ${payload.feedback.label} (${payload.feedback.scope}). It applies to the next scan of this ${payload.feedback.scope === "domain" ? "domain" : "URL"}.`;
+    message.className = "form-message success analyst-message";
+  } catch (error) {
+    message.textContent = error.message;
+    message.className = "form-message error analyst-message";
+  } finally {
+    button.disabled = false;
+  }
+});
+
+async function loadFeedback() {
+  if (!feedbackPanel) {
+    return;
+  }
+  feedbackPanel.innerHTML = buildEmptyStateCard("Feedback", "", "Loading analyst decisions…", true);
+  try {
+    const response = await fetch("/api/feedback?limit=200");
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error || "Could not load feedback.");
+    }
+    renderFeedback(data.feedback || [], data.summary || {});
+  } catch (error) {
+    feedbackPanel.innerHTML = `<p class="error">${esc(error.message)}</p>`;
+  }
+}
+
+function renderFeedback(items, summary) {
+  const metrics = [
+    ["Decisions", summary.total || 0],
+    ["Engine confirmed", summary.engine_confirmed || 0],
+    ["False positives", summary.false_positives || 0],
+    ["Missed phishing", summary.false_negatives || 0],
+  ];
+  const agreement = summary.agreement_rate === null || summary.agreement_rate === undefined ? "n/a" : `${Math.round(summary.agreement_rate * 1000) / 10}%`;
+  feedbackPanel.innerHTML = `
+    <div class="batch-summary-cards">
+      ${metrics.map(([label, value]) => `<div class="batch-summary-card"><p class="fact-label">${esc(label)}</p><p class="batch-summary-value">${esc(Number(value).toLocaleString())}</p></div>`).join("")}
+    </div>
+    <p class="helper-copy">Agreement with the automatic verdict: <strong>${esc(agreement)}</strong>. ${esc(summary.note || "")}</p>
+    <div class="report-links"><a class="report-link" href="/api/feedback/export.csv">Export labels for retraining (CSV)</a></div>
+    ${
+      items.length
+        ? `<div class="batch-table-wrap"><table class="batch-table">
+            <thead><tr><th>When</th><th>URL / domain</th><th>Label</th><th>Engine said</th><th>Note</th><th></th></tr></thead>
+            <tbody>${items
+              .map(
+                (item) => `<tr>
+                  <td>${esc(formatTimestamp(item.created_at))}</td>
+                  <td>${esc(item.scope === "domain" ? `${item.domain} (whole domain)` : item.url)}</td>
+                  <td><span class="risk-pill ${item.label === "phishing" ? "status-phishing" : "status-safe"}">${esc(sentenceCase(item.label))}</span></td>
+                  <td>${esc(sentenceCase(item.engine_classification || "unknown"))}</td>
+                  <td>${esc(item.note || "")}</td>
+                  <td><button type="button" class="secondary retract-button" data-feedback-id="${esc(item.id)}">Retract</button></td>
+                </tr>`
+              )
+              .join("")}</tbody></table></div>`
+        : buildEmptyStateCard("No decisions yet", "Nothing reviewed", "Use “Confirm phishing” or “Mark legitimate” under any link result to record a decision.")
+    }
+  `;
+  feedbackPanel.querySelectorAll(".retract-button").forEach((button) => {
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      await fetch(`/api/feedback/${encodeURIComponent(button.dataset.feedbackId)}/retract`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      loadFeedback();
+    });
   });
 }

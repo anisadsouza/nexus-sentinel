@@ -77,6 +77,9 @@
         <button type="button" class="workspace-tab" data-panel-target="campaigns-panel">
           Campaigns
         </button>
+        <button type="button" class="workspace-tab" data-panel-target="feedback-panel">
+          Feedback
+        </button>
         <button type="button" class="workspace-tab" data-panel-target="tips-panel">
           Tips
         </button>
@@ -233,6 +236,25 @@
           <article class="empty-state-card compact-empty-state">
             <p class="section-kicker">Campaigns</p>
             <p class="empty-state-copy">Open this tab to build the relationship graph.</p>
+          </article>
+        </section>
+      </section>
+
+      <section id="feedback-panel" class="workspace-panel" hidden>
+        <div class="panel-head">
+          <div>
+            <p class="section-kicker">Analyst feedback</p>
+            <h2>Decisions that correct and teach the engine</h2>
+            <p class="panel-copy">
+              Every confirmed or corrected verdict is listed here. Labels override the automatic result on later scans,
+              show how often the engine was right in real use, and can be exported as a labelled dataset for retraining.
+            </p>
+          </div>
+        </div>
+        <section id="feedback-results" aria-live="polite">
+          <article class="empty-state-card compact-empty-state">
+            <p class="section-kicker">Feedback</p>
+            <p class="empty-state-copy">Open this tab to load analyst decisions.</p>
           </article>
         </section>
       </section>
