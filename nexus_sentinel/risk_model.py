@@ -23,7 +23,6 @@ from urllib.parse import unquote, urlparse
 from nexus_sentinel.domain_intel import (
     BRAND_CATALOG,
     FREE_HOSTING_SUFFIXES,
-    URL_SHORTENERS,
     official_brand_for,
     registered_domain,
     shannon_entropy,
@@ -69,7 +68,6 @@ FEATURES: tuple[FeatureSpec, ...] = (
     FeatureSpec("punycode", "Encoded international name", "Punycode names can display as look-alike letters."),
     FeatureSpec("risky_tld", "Cheap or abused ending", "Some website endings are cheap and heavily used in phishing campaigns."),
     FeatureSpec("free_hosting", "Free hosting or site builder", "Free hosting lets anyone publish a page under a shared, trusted-looking domain."),
-    FeatureSpec("url_shortener", "Link shortener", "Shorteners hide the final destination."),
     FeatureSpec("brand_in_host", "Brand name on unrelated domain", "A well-known brand appears in a hostname that the brand does not own."),
     FeatureSpec("brand_in_path", "Brand name in path", "A brand name in the path of an unrelated site is a common phishing pattern."),
     FeatureSpec("host_keywords", "Bait words in hostname", "Words like secure, verify or account in the hostname are social-engineering bait."),
@@ -132,7 +130,6 @@ def url_model_features(url: str) -> dict[str, float]:
     values["punycode"] = 1.0 if "xn--" in host else 0.0
     values["risky_tld"] = 1.0 if tld in RISKY_TLDS else 0.0
     values["free_hosting"] = 1.0 if any(host == s or host.endswith("." + s) for s in FREE_HOSTING_SUFFIXES) else 0.0
-    values["url_shortener"] = 1.0 if domain in URL_SHORTENERS or host in URL_SHORTENERS else 0.0
     if not official:
         values["brand_in_host"] = 1.0 if any(token in host for token in _BRAND_TOKENS) else 0.0
         values["brand_in_path"] = 1.0 if any(token in path_tokens for token in _BRAND_TOKENS) else 0.0

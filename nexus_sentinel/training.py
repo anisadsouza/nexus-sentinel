@@ -78,6 +78,37 @@ def rule_inputs(url: str) -> tuple[list[dict[str, object]], int]:
     return list(assessment.breakdown), assessment.score
 
 
+AUGMENT_SUBDOMAINS = ("docs", "blog", "shop", "store", "support", "help", "news", "en", "m", "app", "my", "portal", "mail", "careers", "developer", "status")
+AUGMENT_PATHS = ("/login", "/signin", "/account", "/account/settings", "/my-account", "/password/reset", "/checkout", "/billing", "/auth/login", "/user/login")
+
+
+def augmentation_enabled() -> bool:
+    import os
+
+    return os.environ.get("NEXUS_SENTINEL_AUGMENT", "1").strip() != "0"
+
+
+def augment_legitimate(train_rows: Sequence[tuple[str, int]], share: float = 0.25) -> list[tuple[str, int]]:
+    """Counter the dataset's sampling bias (legitimate URLs are almost all
+    ``www.`` content pages): add copies of legitimate *training* URLs on a
+    common benign subdomain or with an account/sign-in path. Validation and
+    test are never augmented, so reported metrics stay honest."""
+    import random
+
+    rng = random.Random(SPLIT_SEED)
+    legit = [url for url, label in train_rows if label == 0]
+    extra = []
+    for url in rng.sample(legit, int(len(legit) * share)):
+        scheme, _, rest = url.partition("://")
+        host, _, path = rest.partition("/")
+        host = host[4:] if host.startswith("www.") else host
+        if rng.random() < 0.5:
+            extra.append((f"{scheme}://{rng.choice(AUGMENT_SUBDOMAINS)}.{host}/{path}", 0))
+        else:
+            extra.append((f"{scheme}://{rng.choice(('www.', ''))}{host}{rng.choice(AUGMENT_PATHS)}", 0))
+    return extra
+
+
 # ---------------------------------------------------------------- models
 
 def _candidates():
@@ -195,6 +226,13 @@ def _round(value) -> float | None:
 
 # ---------------------------------------------------------------- engine scoring
 
+def reputation_inputs(url: str) -> dict[str, object]:
+    from nexus_sentinel.reputation import reputation_for
+
+    host, _path, _netloc, _ok = split_url(url)
+    return reputation_for(host)
+
+
 class EngineScorer:
     """Scores URLs offline with the same code path as the live service."""
 
@@ -212,8 +250,12 @@ class EngineScorer:
         margins = model_margin(self.model, self.kind, matrix)
         rules = rules or [rule_inputs(url) for url in urls]
         results = []
-        for margin, (breakdown, rule_score) in zip(margins, rules):
-            results.append(risk_engine.assess(breakdown, rule_score, {"margin": float(margin), "contributions": []}, self.params))
+        for url, margin, (breakdown, rule_score) in zip(urls, margins, rules):
+            results.append(
+                risk_engine.assess(
+                    breakdown, rule_score, {"margin": float(margin), "contributions": []}, self.params, reputation_inputs(url)
+                )
+            )
         return results
 
     def evaluate(self, urls, labels, rules=None) -> dict[str, object]:
@@ -240,12 +282,21 @@ def train_engine(dataset_paths: Sequence[Path], progress=print) -> tuple[dict[st
     import numpy as np
     from sklearn.linear_model import LogisticRegression
 
+    from nexus_sentinel.domain_intel import URL_SHORTENERS
+
     rows = load_labelled(dataset_paths)
     if not rows:
         raise ValueError("No labelled URLs found (expected URLs and Labels columns).")
+    # A shortened link says nothing about its destination, and every shortener
+    # URL in the dataset is labelled phishing; they would teach a shortcut.
+    shortener_rows = [row for row in rows if domain_of(row[0]) in URL_SHORTENERS]
+    rows = [row for row in rows if domain_of(row[0]) not in URL_SHORTENERS]
     splits: dict[str, list[tuple[str, int]]] = {"train": [], "validation": [], "test": []}
     for url, label in rows:
         splits[split_of(url)].append((url, label))
+    augmented = augment_legitimate(splits["train"]) if augmentation_enabled() else []
+    splits["train"] += augmented
+    progress(f"excluded {len(shortener_rows)} shortener URLs; added {len(augmented)} augmented legitimate URLs to train")
     progress(f"rows={len(rows)} " + " ".join(f"{name}={len(items)}" for name, items in splits.items()))
 
     data = {}
@@ -333,11 +384,14 @@ def train_engine(dataset_paths: Sequence[Path], progress=print) -> tuple[dict[st
         "protocol": {
             "split": "registered-domain hash buckets: 60% train / 20% validation / 20% test (no shared domains)",
             "split_seed": SPLIT_SEED,
+            "augmentation": "25% of legitimate training URLs copied onto a common benign subdomain or a sign-in/account path (train split only)",
             "model_selection": "average precision on validation",
             "fusion_and_thresholds": "fitted on validation; thresholds keep validation false-positive rate at "
             f"{int(TARGET_FPR['phishing'] * 100)}% (phishing) and {int(TARGET_FPR['suspicious'] * 100)}% (suspicious or worse)",
             "test": "untouched until the final report, scored with the runtime code path",
         },
+        "excluded_shortener_urls": len(shortener_rows),
+        "augmented_training_urls": len(augmented),
         "split_sizes": {name: {"samples": len(d["urls"]), "phishing": int(d["labels"].sum()), "domains": len(d["domains"])} for name, d in data.items()},
         "fusion": {
             "intercept": round(intercept, 4),

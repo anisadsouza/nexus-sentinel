@@ -6,6 +6,7 @@ from urllib.parse import urlparse
 
 from nexus_sentinel.domain_intel import DomainProfile, profile_domain
 from nexus_sentinel import risk_engine
+from nexus_sentinel.reputation import reputation_for
 from nexus_sentinel.ml import build_ml_analysis, fusion_parameters, url_model_output
 from nexus_sentinel.url_features import UrlFeatures, extract_url_features
 
@@ -70,7 +71,9 @@ def analyze_url_with_live_checks(
     content_analysis, redirect_analysis, infrastructure = _collect_live_checks(url, live_fetcher)
     rules = assess_rules(url, content_analysis, redirect_analysis, infrastructure)
     url_model = url_model_output(url)
-    engine = risk_engine.assess(rules.breakdown, rules.score, url_model, fusion_parameters())
+    engine = risk_engine.assess(
+        rules.breakdown, rules.score, url_model, fusion_parameters(), reputation_for(_hostname(url))
+    )
     ml_analysis = build_ml_analysis(
         rules.serialized_features,
         content_analysis,
@@ -418,6 +421,13 @@ def _rule_category(label: str) -> str:
     if label in {"very_new_domain", "new_domain", "invalid_certificate"}:
         return "infrastructure"
     return "url"
+
+
+def _hostname(url: str) -> str:
+    try:
+        return urlparse(url if "://" in url else f"//{url}").hostname or ""
+    except ValueError:
+        return ""
 
 
 def _url_path(url: str) -> str:

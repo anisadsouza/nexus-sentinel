@@ -36,7 +36,8 @@ EXPERT_EVIDENCE: dict[str, tuple[float, str]] = {
     # link format (biased in the training data, so not learned)
     "no_https": (0.35, "link_format"),
     "many_query_parameters": (0.25, "link_format"),
-    "at_symbol": (0.9, "link_format"),
+    "at_symbol": (0.4, "link_format"),
+    "url_shortener": (1.0, "link_format"),
     # page content
     "login_form": (0.25, "content"),
     "password_field": (0.35, "content"),
@@ -66,13 +67,21 @@ EXPERT_EVIDENCE: dict[str, tuple[float, str]] = {
 
 # Findings that set a minimum verdict regardless of the rest of the score.
 FLOORS: dict[str, str] = {
-    "impersonation_homoglyph": "suspicious",
-    "impersonation_lookalike_characters": "suspicious",
+    "impersonation_homoglyph": "phishing",
+    "impersonation_lookalike_characters": "phishing",
     "impersonation_typosquatting": "suspicious",
     "obfuscated_ip_host": "suspicious",
     "script_exfiltration": "phishing",
     "script_credential_harvest": "suspicious",
     "script_keylogger": "suspicious",
+}
+
+# Reputation (negative evidence). Never applied to user-content platforms.
+REPUTATION_WEIGHTS = {
+    "official_brand_domain": -3.0,
+    "popular_top_1k": -2.5,
+    "popular_top_10k": -2.0,
+    "popular_top_100k": -1.5,
 }
 
 GROUP_LABELS = {
@@ -82,6 +91,7 @@ GROUP_LABELS = {
     "content": "Page content",
     "redirect": "Redirects",
     "infrastructure": "Infrastructure",
+    "reputation": "Domain reputation",
 }
 _VERDICT_ORDER = {"safe": 0, "suspicious": 1, "phishing": 2}
 
@@ -160,6 +170,7 @@ def assess(
     rule_score: int,
     url_model: dict[str, object] | None,
     params: FusionParameters | None,
+    reputation: dict[str, object] | None = None,
 ) -> dict[str, object]:
     """Combine rule breakdown and URL model output into the final verdict.
 
@@ -238,7 +249,11 @@ def assess(
         grouped.setdefault(group, []).append(
             {"rule": rule, "label": item.get("title") or rule, "reason": item.get("reason"), "log_odds": weight}
         )
-    for group in ("link_format", "content", "redirect", "infrastructure"):
+    reputation_items = reputation_evidence(reputation)
+    if reputation_items:
+        grouped["reputation"] = reputation_items
+        expert_total += sum(float(item["log_odds"]) for item in reputation_items)
+    for group in ("link_format", "content", "redirect", "infrastructure", "reputation"):
         if group in grouped:
             components.append(
                 {
@@ -280,6 +295,28 @@ def assess(
             "Probabilities are calibrated on a balanced dataset, so they describe relative risk, not real-world prevalence."
         ),
     }
+
+
+def reputation_evidence(reputation: dict[str, object] | None) -> list[dict[str, object]]:
+    if not reputation or reputation.get("user_content"):
+        return []
+    if reputation.get("official_brand"):
+        return [{
+            "rule": "official_brand_domain",
+            "label": "Official brand domain",
+            "reason": f"{reputation.get('registered_domain')} is an official {reputation['official_brand']} domain",
+            "log_odds": REPUTATION_WEIGHTS["official_brand_domain"],
+        }]
+    rank = reputation.get("popular_rank")
+    if isinstance(rank, int):
+        key = "popular_top_1k" if rank <= 1000 else "popular_top_10k" if rank <= 10000 else "popular_top_100k"
+        return [{
+            "rule": key,
+            "label": "Widely used domain",
+            "reason": f"{reputation.get('registered_domain')} is among the most visited sites (rank {rank:,})",
+            "log_odds": REPUTATION_WEIGHTS[key],
+        }]
+    return []
 
 
 def _classify(probability: float, params: FusionParameters) -> str:

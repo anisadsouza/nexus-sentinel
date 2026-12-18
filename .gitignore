@@ -34,5 +34,6 @@ data/training/
 # macOS
 .DS_Store
 
-# Local Claude Code context
+# Local context
 CLAUDE.md
+data/external/
