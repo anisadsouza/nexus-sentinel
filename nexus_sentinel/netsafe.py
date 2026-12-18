@@ -16,6 +16,7 @@ Protections:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 import hashlib
 import http.client
 from ipaddress import IPv4Address, IPv6Address, ip_address
@@ -268,28 +269,69 @@ def _single_request(scheme, host, port, target, pinned_ip, policy):
         connection.close()
 
 
+_SYSTEM_CA_BUNDLES = (
+    "/etc/ssl/cert.pem",  # macOS, Alpine
+    "/etc/ssl/certs/ca-certificates.crt",  # Debian, Ubuntu
+    "/etc/pki/tls/certs/ca-bundle.crt",  # RHEL, Fedora
+    "/etc/ssl/ca-bundle.pem",  # openSUSE
+)
+
+
+@lru_cache(maxsize=1)
+def trusted_tls_context() -> ssl.SSLContext | None:
+    """A verifying TLS context with real trust anchors, or None if this
+    system has no CA certificates at all (some Python builds ship without
+    them). Without trust anchors every certificate would look invalid, so
+    callers must treat verification as unknown instead."""
+    context = ssl.create_default_context()
+    if context.cert_store_stats().get("x509_ca", 0):
+        return context
+    candidates: list[str] = []
+    try:
+        import certifi  # type: ignore
+
+        candidates.append(certifi.where())
+    except ImportError:
+        pass
+    candidates.extend(_SYSTEM_CA_BUNDLES)
+    for bundle in candidates:
+        if os.path.exists(bundle):
+            try:
+                context.load_verify_locations(cafile=bundle)
+            except (OSError, ssl.SSLError):
+                continue
+            if context.cert_store_stats().get("x509_ca", 0):
+                return context
+    return None
+
+
 def _open_tls_connection(host, port, pinned_ip, policy):
     """Connect with full verification; if that fails, record why and retry
     without verification so the page can still be inspected (nothing is ever
     submitted, so unverified TLS only affects what we read)."""
-    verified_context = ssl.create_default_context()
-    connection = _PinnedHTTPSConnection(host, port, pinned_ip, policy.timeout, verified_context)
-    try:
-        connection.connect()
-        return connection, _describe_certificate(connection.sock, verified=True, error=None)
-    except ssl.SSLCertVerificationError as error:
-        connection.close()
-        verification_error = error.verify_message or str(error)
+    verified_context = trusted_tls_context()
+    if verified_context is None:
+        verification_error = "no trusted CA certificates are installed on this system"
+        verified_state: bool | None = None
+    else:
+        connection = _PinnedHTTPSConnection(host, port, pinned_ip, policy.timeout, verified_context)
+        try:
+            connection.connect()
+            return connection, _describe_certificate(connection.sock, verified=True, error=None)
+        except ssl.SSLCertVerificationError as error:
+            connection.close()
+            verification_error = error.verify_message or str(error)
+            verified_state = False
 
     insecure_context = ssl.create_default_context()
     insecure_context.check_hostname = False
     insecure_context.verify_mode = ssl.CERT_NONE
     connection = _PinnedHTTPSConnection(host, port, pinned_ip, policy.timeout, insecure_context)
     connection.connect()
-    return connection, _describe_certificate(connection.sock, verified=False, error=verification_error)
+    return connection, _describe_certificate(connection.sock, verified=verified_state, error=verification_error)
 
 
-def _describe_certificate(sock, verified: bool, error: str | None) -> dict[str, object]:
+def _describe_certificate(sock, verified: bool | None, error: str | None) -> dict[str, object]:
     info: dict[str, object] = {
         "verified": verified,
         "verification_error": error,
@@ -306,7 +348,7 @@ def _describe_certificate(sock, verified: bool, error: str | None) -> dict[str, 
         der = sock.getpeercert(binary_form=True)
         if der:
             info["sha256"] = hashlib.sha256(der).hexdigest()
-        details = sock.getpeercert() if verified else _decode_der_certificate(der)
+        details = sock.getpeercert() if verified is True else _decode_der_certificate(der)
     except (OSError, ValueError, ssl.SSLError):
         details = None
     if details:

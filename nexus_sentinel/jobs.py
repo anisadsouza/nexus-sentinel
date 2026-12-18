@@ -21,7 +21,7 @@ import threading
 import uuid
 from typing import Iterator
 
-from nexus_sentinel.service import AnalysisRecord, AnalysisService
+from nexus_sentinel.service import AnalysisRecord, AnalysisService, storage_dict
 
 JOB_MODES = {"quick", "live"}
 ACTIVE_STATUSES = {"queued", "running", "cancelling"}
@@ -270,7 +270,7 @@ class JobManager:
             # History rows commit in the same transaction as the job progress,
             # so a crash can never mark items done without saving them.
             if saved_records:
-                self._store.insert_scans([record.to_dict() for record in saved_records], conn=conn)
+                self._store.insert_scans([storage_dict(record) for record in saved_records], conn=conn)
             conn.execute(
                 "UPDATE jobs SET completed = completed + ?, failed = failed + ?, updated_at = ? WHERE id = ?",
                 (done, failed, _now(), job_id),

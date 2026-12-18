@@ -511,6 +511,20 @@ function renderResult(data) {
       </details>
 
       <details class="advanced-details">
+        <summary>Website intelligence</summary>
+        <div class="advanced-section-content">
+          ${buildWebsiteIntelSection(contentAnalysis)}
+        </div>
+      </details>
+
+      <details class="advanced-details">
+        <summary>Infrastructure</summary>
+        <div class="advanced-section-content">
+          ${buildInfrastructureSection(data.infrastructure || {})}
+        </div>
+      </details>
+
+      <details class="advanced-details">
         <summary>Extra check</summary>
         <div class="advanced-section-content">
           <div class="ml-summary">${buildCompactMlSummary(mlAnalysis, data.classification, data.risk_score)}</div>
@@ -1565,6 +1579,91 @@ function buildContentRows(contentAnalysis) {
   ];
 
   return facts.map(buildFactItem).join("");
+}
+
+function listOrNone(values, limit = 6) {
+  const items = Array.isArray(values) ? values.filter(Boolean) : [];
+  if (!items.length) {
+    return "None";
+  }
+  return items.length > limit ? `${items.slice(0, limit).join(", ")} +${items.length - limit} more` : items.join(", ");
+}
+
+function shortHash(value) {
+  return value ? `${String(value).slice(0, 16)}…` : "Not available";
+}
+
+function buildWebsiteIntelSection(contentAnalysis) {
+  if (contentAnalysis.status !== "fetched" || !Array.isArray(contentAnalysis.forms)) {
+    return `<p class="content-note">Website intelligence needs a live page fetch, which was not available for this link.</p>`;
+  }
+  const findings = Array.isArray(contentAnalysis.script_findings) ? contentAnalysis.script_findings : [];
+  const tracking = Array.isArray(contentAnalysis.tracking_ids) ? contentAnalysis.tracking_ids : [];
+  const fingerprints = contentAnalysis.fingerprints || {};
+  const findingRows = findings.length
+    ? findings
+        .map(
+          (finding) => `
+            <div class="factor-item">
+              <div class="factor-copy">
+                <p class="factor-title">${esc(sentenceCase(String(finding.id).replaceAll("_", " ")))} · ${esc(finding.severity)}</p>
+                <p class="factor-impact">${esc(finding.description)}</p>
+                <p class="factor-impact"><code>${esc(finding.evidence)}</code></p>
+              </div>
+            </div>
+          `
+        )
+        .join("")
+    : `<p class="content-note">No suspicious script behaviour found in the page source.</p>`;
+
+  const facts = [
+    ["Forms", contentAnalysis.forms.length],
+    ["Password forms", contentAnalysis.credential_form_count ?? 0],
+    ["Forms send data to", listOrNone(contentAnalysis.form_action_hosts)],
+    ["Form emails its data", booleanLabel(contentAnalysis.form_to_email)],
+    ["Scripts from other sites (excl. common CDNs)", listOrNone(contentAnalysis.uncommon_script_hosts)],
+    ["Tracking IDs", listOrNone(tracking.map((item) => `${item.type}: ${item.value}`))],
+    ["Page template fingerprint", fingerprints.dom_simhash || "Not available"],
+    ["Favicon hash", shortHash(fingerprints.favicon_sha256)],
+  ];
+  return `
+    <p class="section-kicker">Script analysis</p>
+    <div class="factor-list">${findingRows}</div>
+    <div class="fact-grid">${facts.map(buildFactItem).join("")}</div>
+  `;
+}
+
+function buildInfrastructureSection(infrastructure) {
+  if (!infrastructure.status || infrastructure.status === "not_collected") {
+    return `<p class="content-note">Infrastructure checks run during live analysis and were not collected for this link.</p>`;
+  }
+  const dns = infrastructure.dns || {};
+  const registration = infrastructure.registration || {};
+  const tls = infrastructure.tls || null;
+  const age = registration.age_days;
+  const ageLabel =
+    typeof age === "number" ? `${age.toLocaleString()} day${age === 1 ? "" : "s"} (${registration.created ? String(registration.created).slice(0, 10) : "unknown date"})` : sentenceCase(registration.status || "unknown");
+  const tlsLabel = !tls
+    ? "No HTTPS connection"
+    : tls.verified === true
+      ? "Valid"
+      : tls.verified === false
+        ? `Failed: ${tls.verification_error || "unknown reason"}`
+        : "Could not be checked on this system";
+  const facts = [
+    ["Domain age", ageLabel],
+    ["Registrar", registration.registrar || "Unknown"],
+    ["IP addresses", listOrNone((infrastructure.addresses || []).map((item) => item.ip))],
+    ["Hosting / DNS providers", listOrNone(infrastructure.providers)],
+    ["Name servers", listOrNone(dns.ns, 4)],
+    ["Mail servers", dns.null_mx ? "Explicitly none (null MX)" : listOrNone(dns.mx, 4)],
+    ["DNS status", dns.rcode || sentenceCase(dns.status || "unknown")],
+    ["Certificate", tlsLabel],
+    ["Certificate issuer", tls ? tls.issuer || "Unknown" : "—"],
+    ["Certificate age", tls && typeof tls.age_days === "number" ? `${tls.age_days} days` : "—"],
+    ["Certificate fingerprint", tls ? shortHash(tls.sha256) : "—"],
+  ];
+  return `<div class="fact-grid">${facts.map(buildFactItem).join("")}</div>`;
 }
 
 function buildRedirectRows(redirectAnalysis) {

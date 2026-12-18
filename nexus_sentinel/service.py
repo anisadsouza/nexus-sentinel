@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 import threading
@@ -31,6 +31,7 @@ class AnalysisRecord:
     ml_analysis: dict[str, object]
     similar_group_id: str
     similar_group_size: int
+    infrastructure: dict[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -95,14 +96,19 @@ class AnalysisService:
         if not records:
             return
         with self._lock:
-            self._store.insert_scans([record.to_dict() for record in records])
+            self._store.insert_scans([storage_dict(record) for record in records])
             self.remember_records(records)
 
     def remember_records(self, records: list[AnalysisRecord]) -> None:
-        """Add already-persisted records to the in-memory history view."""
+        """Add already-persisted records to the in-memory history view.
+
+        Only a slim copy is kept: the fields ThreatLens and grouping read.
+        Full evidence stays in SQLite.
+        """
+        slim = [slim_record(record) for record in records]
         with self._lock:
-            self._records.extend(records)
-            self._group_counts.update(record.similar_group_id for record in records)
+            self._records.extend(slim)
+            self._group_counts.update(record.similar_group_id for record in slim)
 
     def list_similar_groups(
         self, records: list[AnalysisRecord] | None = None
@@ -238,11 +244,18 @@ class AnalysisService:
             return
         if isinstance(payload, list) and payload:
             self._store.insert_scans(
-                [_record_from_dict(item).to_dict() for item in payload if isinstance(item, dict) and "url" in item]
+                [storage_dict(_record_from_dict(item)) for item in payload if isinstance(item, dict) and "url" in item]
             )
 
     def _load_records(self) -> list[AnalysisRecord]:
-        return [_record_from_dict(item) for item in self._store.load_scan_dicts()]
+        # Stream rows and slim each one immediately so startup memory stays
+        # proportional to the slim view, not the full stored evidence.
+        return [
+            slim_record(_record_from_dict(json.loads(row["record_json"])))
+            for row in self._store.iterate(
+                "SELECT record_json FROM scans ORDER BY id LIMIT ? OFFSET ?", (), batch_size=2000
+            )
+        ]
 
     def _build_record(
         self,
@@ -271,7 +284,58 @@ class AnalysisService:
             ml_analysis=detection.ml_analysis,
             similar_group_id=similar_group_id,
             similar_group_size=similar_group_size,
+            infrastructure=detection.infrastructure,
         )
+
+
+# Fields that are identical on every record (they describe the model, not
+# the URL) and are served by /api/model-report instead.
+_REPEATED_MODEL_FIELDS = ("global_top_features", "candidate_models", "evaluation", "decision_thresholds", "notes")
+_SLIM_FEATURE_KEYS = (
+    "hostname", "registered_domain", "uses_https", "is_ip_hostname", "has_suspicious_tld",
+    "has_encoded_characters", "hostname_hyphen_count", "path_depth", "query_parameter_count",
+    "subdomain_count", "url_length", "suspicious_keywords",
+)
+_SLIM_CONTENT_KEYS = (
+    "status", "page_title", "notes", "brand_keywords_detected", "login_form_detected",
+    "password_field_detected", "urgency_language_detected", "brand_impersonation_clues_detected",
+    "form_action_external_detected",
+)
+_SLIM_REDIRECT_KEYS = ("status", "cross_domain_redirect_detected", "downgrade_to_http_detected", "final_url")
+_SLIM_ML_KEYS = ("status", "model_name", "prediction_probability", "predicted_classification")
+
+
+def storage_dict(record: AnalysisRecord) -> dict[str, object]:
+    """Full per-URL evidence for the database, minus repeated model data."""
+    payload = record.to_dict()
+    ml = dict(payload.get("ml_analysis") or {})
+    for key in _REPEATED_MODEL_FIELDS:
+        ml.pop(key, None)
+    payload["ml_analysis"] = ml
+    return payload
+
+
+def slim_record(record: AnalysisRecord) -> AnalysisRecord:
+    """In-memory history view holding only what ThreatLens and grouping use."""
+
+    def pick(source: dict[str, object], keys: tuple[str, ...]) -> dict[str, object]:
+        return {key: source[key] for key in keys if key in source}
+
+    return AnalysisRecord(
+        url=record.url,
+        analyzed_at=record.analyzed_at,
+        saved_to_history=record.saved_to_history,
+        risk_score=record.risk_score,
+        classification=record.classification,
+        risk_factors=tuple(record.risk_factors),
+        extracted_features=pick(record.extracted_features, _SLIM_FEATURE_KEYS),
+        score_breakdown=(),
+        content_analysis=pick(record.content_analysis, _SLIM_CONTENT_KEYS),
+        redirect_analysis=pick(record.redirect_analysis, _SLIM_REDIRECT_KEYS),
+        ml_analysis=pick(record.ml_analysis, _SLIM_ML_KEYS),
+        similar_group_id=record.similar_group_id,
+        similar_group_size=record.similar_group_size,
+    )
 
 
 def _resolve_storage_paths(
@@ -308,6 +372,7 @@ def _record_from_dict(item: dict[str, object]) -> AnalysisRecord:
             or _similar_group_id_for(dict(item.get("extracted_features", {})))
         ),
         similar_group_size=int(item.get("similar_group_size", 1)),
+        infrastructure=dict(item.get("infrastructure") or {}),
     )
 
 

@@ -5,7 +5,13 @@ from html.parser import HTMLParser
 import re
 from urllib.parse import urljoin, urlparse
 
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import os
+
+from nexus_sentinel.infrastructure import assemble_infrastructure, gather_network_facts
 from nexus_sentinel.netsafe import FetchPolicy, safe_fetch
+from nexus_sentinel.page_intel import analyze_page
 
 
 MAX_BODY_BYTES = 500_000
@@ -154,19 +160,44 @@ class _SignalHTMLParser(HTMLParser):
 
 
 def run_live_checks(
-    url: str, timeout: float = 5.0, policy: FetchPolicy | None = None
-) -> tuple[dict[str, object], dict[str, object]]:
+    url: str,
+    timeout: float = 5.0,
+    policy: FetchPolicy | None = None,
+    collect_infrastructure: bool | None = None,
+) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+    """Fetch the page safely and collect infrastructure evidence.
+
+    Returns (content_analysis, redirect_analysis, infrastructure). DNS and
+    RDAP lookups run in parallel with the page fetch.
+    """
     policy = policy or FetchPolicy.from_env(timeout=timeout, max_bytes=MAX_BODY_BYTES)
-    fetched = safe_fetch(url, policy)
+    if collect_infrastructure is None:
+        collect_infrastructure = os.environ.get("NEXUS_SENTINEL_INFRA", "1").strip() != "0"
+    host = (urlparse(url).hostname or "").lower()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        facts_future = pool.submit(gather_network_facts, host) if collect_infrastructure and host else None
+        fetched = safe_fetch(url, policy)
+        facts = _future_result(facts_future)
+
+    def infrastructure() -> dict[str, object]:
+        if facts is None:
+            return {"status": "not_collected"}
+        return assemble_infrastructure(
+            facts,
+            fetch_peer_ip=fetched.peer_ip,
+            tls=fetched.tls,
+            server_header=fetched.headers.get("server"),
+        )
 
     if fetched.blocked:
         reason = fetched.error or "target is not allowed"
-        return _blocked_content(reason), _blocked_redirect(reason)
+        return _blocked_content(reason), _blocked_redirect(reason), infrastructure()
     if not fetched.ok:
         reason = fetched.error or "no response"
         redirect = _unavailable_redirect(reason)
         redirect["hops"] = [hop.to_dict() for hop in fetched.hops]
-        return _unavailable_content(reason), redirect
+        return _unavailable_content(reason), redirect, infrastructure()
 
     content_type = fetched.headers.get("content-type", "").lower()
     is_html = not content_type or "html" in content_type or "xml" in content_type
@@ -251,7 +282,39 @@ def run_live_checks(
             downgrade_to_http_detected=downgrade_to_http_detected,
         ),
     }
-    return content_analysis, redirect_analysis
+    if html:
+        page_intel = analyze_page(html, final_url)
+        page_intel["fingerprints"]["favicon_sha256"] = _favicon_hash(str(page_intel.pop("icon_url")), policy)
+        content_analysis.update(page_intel)
+    return content_analysis, redirect_analysis, infrastructure()
+
+
+def _future_result(future):
+    if future is None:
+        return None
+    try:
+        return future.result(timeout=20)
+    except Exception:
+        return None
+
+
+def _favicon_hash(icon_url: str, policy: FetchPolicy) -> str | None:
+    """SHA-256 of the site icon. Re-used favicons link phishing kits."""
+    if not icon_url.startswith(("http://", "https://")):
+        return None
+    icon_policy = FetchPolicy(
+        timeout=min(policy.timeout, 3.0),
+        total_deadline=5.0,
+        max_redirects=2,
+        max_bytes=100_000,
+        allowed_ports=policy.allowed_ports,
+        allow_private=policy.allow_private,
+    )
+    result = safe_fetch(icon_url, icon_policy)
+    content_type = result.headers.get("content-type", "").lower()
+    if not result.ok or result.status != 200 or not result.body or "html" in content_type:
+        return None
+    return hashlib.sha256(result.body).hexdigest()
 
 
 def _decode_body(raw_bytes: bytes, headers) -> str:
