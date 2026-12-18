@@ -3,12 +3,11 @@ from __future__ import annotations
 from html import unescape
 from html.parser import HTMLParser
 import re
-from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlparse
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from nexus_sentinel.netsafe import FetchPolicy, safe_fetch
 
 
-USER_AGENT = "NexusSentinel/0.2"
 MAX_BODY_BYTES = 500_000
 URGENCY_PATTERNS = (
     "urgent",
@@ -46,14 +45,15 @@ KNOWN_BRANDS = (
 )
 
 
-class _TrackingRedirectHandler(HTTPRedirectHandler):
-    def __init__(self) -> None:
-        super().__init__()
-        self.redirect_chain: list[str] = []
+class _HeaderCharset:
+    """Minimal adapter so _decode_body can read the charset from a header."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        self.redirect_chain.append(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+    def __init__(self, content_type: str) -> None:
+        self._content_type = content_type
+
+    def get_content_charset(self) -> str | None:
+        match = re.search(r"charset=([\w.:-]+)", self._content_type)
+        return match.group(1).strip("'\"") if match else None
 
 
 class _SignalHTMLParser(HTMLParser):
@@ -154,48 +154,34 @@ class _SignalHTMLParser(HTMLParser):
 
 
 def run_live_checks(
-    url: str, timeout: float = 5.0
+    url: str, timeout: float = 5.0, policy: FetchPolicy | None = None
 ) -> tuple[dict[str, object], dict[str, object]]:
-    redirect_handler = _TrackingRedirectHandler()
-    opener = build_opener(redirect_handler)
-    request = Request(
-        url,
-        headers={
-            "User-Agent": USER_AGENT,
-            "Accept-Language": "en-US,en;q=0.8",
-        },
-    )
+    policy = policy or FetchPolicy.from_env(timeout=timeout, max_bytes=MAX_BODY_BYTES)
+    fetched = safe_fetch(url, policy)
 
-    try:
-        response = opener.open(request, timeout=timeout)
-    except HTTPError as error:
-        response = error
-    except URLError as error:
-        reason = str(getattr(error, "reason", error))
-        return _unavailable_content(reason), _unavailable_redirect(reason)
-    except TimeoutError:
-        return _unavailable_content("request timed out"), _unavailable_redirect(
-            "request timed out"
-        )
-    except Exception as error:  # pragma: no cover - defensive runtime fallback
-        return _unavailable_content(str(error)), _unavailable_redirect(str(error))
+    if fetched.blocked:
+        reason = fetched.error or "target is not allowed"
+        return _blocked_content(reason), _blocked_redirect(reason)
+    if not fetched.ok:
+        reason = fetched.error or "no response"
+        redirect = _unavailable_redirect(reason)
+        redirect["hops"] = [hop.to_dict() for hop in fetched.hops]
+        return _unavailable_content(reason), redirect
 
-    try:
-        raw_bytes = response.read(MAX_BODY_BYTES)
-    except Exception as error:  # pragma: no cover - defensive runtime fallback
-        return _unavailable_content(str(error)), _unavailable_redirect(str(error))
-
-    html = _decode_body(raw_bytes, getattr(response, "headers", None))
-    final_url = response.geturl()
+    content_type = fetched.headers.get("content-type", "").lower()
+    is_html = not content_type or "html" in content_type or "xml" in content_type
+    html = _decode_body(fetched.body, _HeaderCharset(content_type)) if is_html else ""
+    final_url = fetched.final_url or url
+    redirect_chain = fetched.redirect_chain
     initial_parts = urlparse(url)
     final_parts = urlparse(final_url)
     initial_host = initial_parts.hostname or ""
     final_host = final_parts.hostname or ""
-    redirect_count = len(redirect_handler.redirect_chain)
+    redirect_count = len(redirect_chain)
     cross_domain_redirect_detected = bool(
         initial_host and final_host and initial_host != final_host
     )
-    cross_domain_hops = _count_cross_domain_hops(url, redirect_handler.redirect_chain)
+    cross_domain_hops = _count_cross_domain_hops(url, redirect_chain)
     downgrade_to_http_detected = (
         initial_parts.scheme == "https" and final_parts.scheme == "http"
     )
@@ -245,10 +231,16 @@ def run_live_checks(
     redirect_analysis = {
         "status": "fetched",
         "redirect_count": redirect_count,
-        "redirect_chain": list(redirect_handler.redirect_chain),
+        "redirect_chain": list(redirect_chain),
         "final_url": final_url,
         "final_scheme": final_parts.scheme,
-        "status_code": getattr(response, "status", None) or response.getcode(),
+        "status_code": fetched.status,
+        "hops": [hop.to_dict() for hop in fetched.hops],
+        "server_ip": fetched.peer_ip,
+        "tls": fetched.tls,
+        "content_type": content_type or None,
+        "body_truncated": fetched.truncated,
+        "elapsed_ms": fetched.elapsed_ms,
         "cross_domain_redirect_detected": cross_domain_redirect_detected,
         "cross_domain_hops": cross_domain_hops,
         "downgrade_to_http_detected": downgrade_to_http_detected,
@@ -377,6 +369,20 @@ def _unavailable_content(reason: str) -> dict[str, object]:
         "form_count": None,
         "notes": f"Live webpage content could not be fetched: {reason}.",
     }
+
+
+def _blocked_content(reason: str) -> dict[str, object]:
+    payload = _unavailable_content(reason)
+    payload["status"] = "blocked"
+    payload["notes"] = f"Live webpage inspection was blocked for safety: {reason}."
+    return payload
+
+
+def _blocked_redirect(reason: str) -> dict[str, object]:
+    payload = _unavailable_redirect(reason)
+    payload["status"] = "blocked"
+    payload["notes"] = f"Live redirect tracing was blocked for safety: {reason}."
+    return payload
 
 
 def _unavailable_redirect(reason: str) -> dict[str, object]:

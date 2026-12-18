@@ -243,12 +243,57 @@ class DashboardAppTests(unittest.TestCase):
         self.assertIn("Not found", payload["error"])
 
 
+class DashboardSecurityTests(unittest.TestCase):
+    def test_responses_carry_security_headers(self) -> None:
+        status, headers, _body = _run_app(DashboardApp(), path="/")
+        self.assertEqual(status, "200 OK")
+        self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
+        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(headers["X-Frame-Options"], "DENY")
+
+    def test_foreign_host_header_is_rejected(self) -> None:
+        status, _headers, body = _run_app(
+            DashboardApp(), path="/api/model-report", host="attacker.example:9010"
+        )
+        self.assertEqual(status, "403 Forbidden")
+        self.assertIn("not allowed", json.loads(body)["error"])
+
+    def test_cross_site_form_post_is_rejected(self) -> None:
+        status, _headers, _body = _run_app(
+            DashboardApp(),
+            path="/api/analyze-batch",
+            method="POST",
+            body="csv_text=https://example.com",
+            content_type="application/x-www-form-urlencoded",
+        )
+        self.assertEqual(status, "415 Unsupported Media Type")
+
+    def test_oversized_body_is_rejected(self) -> None:
+        app = DashboardApp()
+        environ: dict[str, object] = {}
+        setup_testing_defaults(environ)
+        environ.update(
+            {
+                "PATH_INFO": "/api/analyze-batch",
+                "REQUEST_METHOD": "POST",
+                "CONTENT_TYPE": "application/json",
+                "CONTENT_LENGTH": str(50 * 1024 * 1024),
+                "wsgi.input": BytesIO(b"{}"),
+            }
+        )
+        captured: dict[str, str] = {}
+        app(environ, lambda status, headers, exc_info=None: captured.update(status=status))
+        self.assertTrue(captured["status"].startswith("413"))
+
+
 def _run_app(
     app: DashboardApp,
     path: str,
     query_string: str = "",
     method: str = "GET",
     body: str = "",
+    content_type: str = "application/json",
+    host: str | None = None,
 ) -> tuple[str, dict[str, str], str]:
     environ: dict[str, object] = {}
     setup_testing_defaults(environ)
@@ -258,6 +303,10 @@ def _run_app(
     encoded_body = body.encode("utf-8")
     environ["wsgi.input"] = BytesIO(encoded_body)
     environ["CONTENT_LENGTH"] = str(len(encoded_body))
+    if method == "POST":
+        environ["CONTENT_TYPE"] = content_type
+    if host is not None:
+        environ["HTTP_HOST"] = host
 
     result: dict[str, object] = {}
 

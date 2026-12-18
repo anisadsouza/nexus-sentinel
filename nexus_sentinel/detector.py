@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
+from urllib.parse import urlparse
+
+from nexus_sentinel.domain_intel import DomainProfile, profile_domain
 from nexus_sentinel.ml import build_ml_analysis
 from nexus_sentinel.url_features import UrlFeatures, extract_url_features
 
@@ -30,11 +33,12 @@ def analyze_url_with_live_checks(
     live_fetcher=None,
 ) -> DetectionResult:
     features = extract_url_features(url)
+    domain_profile = profile_domain(features.hostname, _url_path(url))
     content_analysis, redirect_analysis = _collect_live_checks(url, live_fetcher)
     score, factors, breakdown = _score_features(
-        features, content_analysis, redirect_analysis
+        features, content_analysis, redirect_analysis, domain_profile
     )
-    serialized_features = _serialize_features(features)
+    serialized_features = _serialize_features(features, domain_profile)
     ml_analysis = build_ml_analysis(
         serialized_features,
         content_analysis,
@@ -57,6 +61,7 @@ def _score_features(
     features: UrlFeatures,
     content_analysis: dict[str, object],
     redirect_analysis: dict[str, object],
+    domain_profile: DomainProfile | None = None,
 ) -> tuple[int, list[str], list[dict[str, object]]]:
     score = 0
     factors: list[str] = []
@@ -68,9 +73,16 @@ def _score_features(
             score += points
             factors.append(reason)
             title, impact = _rule_explanation(label)
-            breakdown.append({"rule": label, "points": points, "reason": reason})
-            breakdown[-1]["title"] = title
-            breakdown[-1]["impact"] = impact
+            breakdown.append(
+                {
+                    "rule": label,
+                    "points": points,
+                    "reason": reason,
+                    "title": title,
+                    "impact": impact,
+                    "category": _rule_category(label),
+                }
+            )
 
     add_rule(
         features.url_length >= 100,
@@ -150,6 +162,7 @@ def _score_features(
                 "reason": keyword_reason,
                 "title": title,
                 "impact": impact,
+                "category": "url",
             }
         )
 
@@ -244,7 +257,86 @@ def _score_features(
         "Link redirects from HTTPS to HTTP",
     )
 
+    if domain_profile is not None:
+        _add_domain_intel_rules(add_rule, features, domain_profile)
+
     return min(score, 100), factors, breakdown
+
+
+_IMPERSONATION_POINTS = {
+    "homoglyph": 30,
+    "lookalike_characters": 30,
+    "typosquatting": 25,
+    "combosquatting": 20,
+    "tld_swap": 20,
+    "brand_in_subdomain": 20,
+    "brand_on_free_hosting": 8,
+    "brand_in_path": 6,
+}
+
+
+def _add_domain_intel_rules(add_rule, features: UrlFeatures, profile: DomainProfile) -> None:
+    # Strongest impersonation technique wins for each brand, so stacked
+    # findings about the same brand do not inflate the score.
+    best_by_brand: dict[str, tuple[int, str, str]] = {}
+    for finding in profile.impersonation:
+        points = _IMPERSONATION_POINTS.get(finding.technique, 10)
+        current = best_by_brand.get(finding.brand)
+        if current is None or points > current[0]:
+            best_by_brand[finding.brand] = (points, finding.technique, finding.detail)
+    for brand, (points, technique, detail) in sorted(
+        best_by_brand.items(), key=lambda item: -item[1][0]
+    )[:2]:
+        add_rule(True, points, f"impersonation_{technique}", f"Possible {brand} impersonation: {detail}")
+
+    add_rule(
+        profile.is_punycode and not profile.impersonation,
+        8,
+        "punycode_hostname",
+        "Hostname uses internationalized (punycode) characters",
+    )
+    add_rule(
+        profile.is_url_shortener,
+        8,
+        "url_shortener",
+        "Link uses a URL shortener that hides the real destination",
+    )
+    add_rule(
+        profile.uses_free_hosting and not profile.impersonation,
+        4,
+        "free_hosting",
+        f"Site is hosted on the free platform {profile.free_hosting_suffix}",
+    )
+    add_rule(
+        profile.is_ip and not features.is_ip_hostname,
+        20,
+        "obfuscated_ip_host",
+        "Hostname is an IP address written in an unusual numeric form",
+    )
+
+
+def _rule_category(label: str) -> str:
+    if label.startswith("impersonation_") or label in {
+        "punycode_hostname",
+        "brand_impersonation",
+    }:
+        return "impersonation"
+    if label in {
+        "login_form", "password_field", "urgency_language", "external_scripts",
+        "form_action_external", "iframe_detected", "meta_refresh", "many_hidden_inputs",
+    }:
+        return "content"
+    if label in {"cross_domain_redirect", "suspicious_redirect_chain", "downgrade_to_http", "url_shortener"}:
+        return "redirect"
+    return "url"
+
+
+def _url_path(url: str) -> str:
+    try:
+        parsed = urlparse(url if "://" in url else f"//{url}")
+    except ValueError:
+        return ""
+    return f"{parsed.path}?{parsed.query}" if parsed.query else parsed.path
 
 
 def _classify(score: int) -> str:
@@ -255,7 +347,18 @@ def _classify(score: int) -> str:
     return "safe"
 
 
-def _serialize_features(features: UrlFeatures) -> dict[str, object]:
+def _serialize_features(
+    features: UrlFeatures, domain_profile: DomainProfile | None = None
+) -> dict[str, object]:
+    serialized = _base_serialized_features(features)
+    if domain_profile is not None:
+        serialized["has_at_symbol"] = features.has_at_symbol
+        serialized["registered_domain"] = domain_profile.registered_domain
+        serialized["domain_profile"] = domain_profile.to_dict()
+    return serialized
+
+
+def _base_serialized_features(features: UrlFeatures) -> dict[str, object]:
     return {
         "url_length": features.url_length,
         "uses_https": features.uses_https,
@@ -411,6 +514,31 @@ def _rule_explanation(label: str) -> tuple[str, str]:
             "A redirect from HTTPS to HTTP drops transport protection and is unusual for a trustworthy service.",
         ),
     }
+    if label.startswith("impersonation_"):
+        return (
+            "Brand impersonation",
+            "The website name imitates a well-known brand on a domain the brand does not own, a core phishing technique.",
+        )
+    explanations.update(
+        {
+            "punycode_hostname": (
+                "International characters in the name",
+                "Punycode names can display letters that look identical to a trusted brand.",
+            ),
+            "url_shortener": (
+                "Shortened link",
+                "Shorteners hide the final destination until after you click.",
+            ),
+            "free_hosting": (
+                "Free hosting platform",
+                "Free website builders are cheap and disposable, so they are widely abused for phishing pages.",
+            ),
+            "obfuscated_ip_host": (
+                "Disguised IP address",
+                "Writing an IP address as one big number or in hex is a trick to hide where a link goes.",
+            ),
+        }
+    )
     return explanations.get(
         label,
         ("Risk signal detected", "This pattern is often seen in malicious or misleading links."),

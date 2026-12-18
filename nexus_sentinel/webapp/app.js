@@ -23,6 +23,18 @@ let batchSortValue = "score_desc";
 let currentThreatLensRange = "all";
 
 applyTheme(loadThemePreference());
+
+// Escape any server- or page-derived text before it is placed in innerHTML.
+// Phishing pages control their titles, URLs and redirect targets, so they
+// must never be rendered as markup.
+function esc(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
 loadModelReport();
 loadThreatLens();
 
@@ -74,7 +86,7 @@ form.addEventListener("submit", async (event) => {
   } catch (error) {
     formMessage.textContent = error.message;
     formMessage.className = "form-message error";
-    result.innerHTML = `<p class="error">${error.message}</p>`;
+    result.innerHTML = `<p class="error">${esc(error.message)}</p>`;
   } finally {
     setAnalyzeButtonState(false);
   }
@@ -148,7 +160,7 @@ batchAnalyzeButton.addEventListener("click", async () => {
   } catch (error) {
     batchMessage.textContent = error.message;
     batchMessage.className = "form-message error";
-    batchResults.innerHTML = `<p class="error">${error.message}</p>`;
+    batchResults.innerHTML = `<p class="error">${esc(error.message)}</p>`;
   } finally {
     setBatchButtonState(false);
   }
@@ -205,7 +217,7 @@ function renderResult(data) {
       <div class="result-priority-copy">
         <p class="result-priority-title">${humanVerdictTitle(data.classification)}</p>
         <p class="result-priority-subtitle">${plainSummary}</p>
-        <p class="result-priority-meta">${data.url} · ${formatTimestamp(data.analyzed_at)}</p>
+        <p class="result-priority-meta">${esc(data.url)} · ${formatTimestamp(data.analyzed_at)}</p>
         <div class="result-highlight-row">
           <span class="meta-pill result-highlight-pill">${primaryReason}</span>
           <span class="meta-pill result-highlight-pill">${contentAnalysis.status === "fetched" ? "Page checked" : "Page not checked"}</span>
@@ -246,7 +258,7 @@ function renderResult(data) {
             <span class="risk-pill ${contentAnalysis.status === "fetched" ? "status-safe" : "status-suspicious"}">
               ${sentenceCase(contentAnalysis.status || "unknown")}
             </span>
-            <p class="content-note">${contentAnalysis.notes || "No page details available."}</p>
+            <p class="content-note">${esc(contentAnalysis.notes || "No page details available.")}</p>
           </div>
           <div class="fact-grid">${buildContentRows(contentAnalysis)}</div>
         </div>
@@ -259,7 +271,7 @@ function renderResult(data) {
             <span class="risk-pill ${redirectAnalysis.status === "fetched" ? "status-safe" : "status-suspicious"}">
               ${sentenceCase(redirectAnalysis.status || "unknown")}
             </span>
-            <p class="content-note">${redirectAnalysis.notes || "No redirect details available."}</p>
+            <p class="content-note">${esc(redirectAnalysis.notes || "No redirect details available.")}</p>
           </div>
           <div class="fact-grid">${buildRedirectRows(redirectAnalysis)}</div>
         </div>
@@ -397,10 +409,10 @@ function renderBatchWorkspace() {
             .map(
               (item) => `
                 <tr class="batch-row-main">
-                  <td class="batch-url-cell" title="${item.url}">
+                  <td class="batch-url-cell" title="${esc(item.url)}">
                     <div class="batch-url-block">
-                      <span class="batch-url-primary">${item.url}</span>
-                      <span class="batch-url-secondary">${topRuleReason(item.score_breakdown)}</span>
+                      <span class="batch-url-primary">${esc(item.url)}</span>
+                      <span class="batch-url-secondary">${esc(topRuleReason(item.score_breakdown))}</span>
                     </div>
                   </td>
                   <td><span class="risk-pill ${statusClass(item.classification)}">${sentenceCase(item.classification)}</span></td>
@@ -475,7 +487,7 @@ async function loadModelReport() {
       <div class="model-report-card">
         <p class="section-kicker">AI Quality</p>
         <h3 class="model-report-title">AI summary unavailable</h3>
-        <p class="factor-impact">${error.message}</p>
+        <p class="factor-impact">${esc(error.message)}</p>
       </div>
     `;
   }
@@ -508,7 +520,7 @@ async function loadThreatLens() {
       <div class="result-card">
         <p class="section-kicker">ThreatLens</p>
         <p class="factor-title">ThreatLens is unavailable right now</p>
-        <p class="factor-impact">${error.message}</p>
+        <p class="factor-impact">${esc(error.message)}</p>
       </div>
     `;
   }
@@ -534,7 +546,7 @@ function buildThreatLensPanel(summary) {
         <div class="threatlens-summary-head">
           <div>
             <p class="section-kicker">ThreatLens</p>
-            <p class="threatlens-summary-copy">${summary.generated_summary || "ThreatLens will summarize saved results here."}</p>
+            <p class="threatlens-summary-copy">${esc(summary.generated_summary || "ThreatLens will summarize saved results here.")}</p>
           </div>
           <div class="threatlens-actions">
             <label class="batch-control threatlens-range-control">
@@ -563,7 +575,7 @@ function buildThreatLensPanel(summary) {
       <div class="result-grid result-grid-secondary">
         <section class="result-card">
           <p class="section-kicker">Threat summary</p>
-          <p class="threatlens-briefing">${summary.weekly_briefing || "ThreatLens will generate a weekly-style summary here once saved results build up."}</p>
+          <p class="threatlens-briefing">${esc(summary.weekly_briefing || "ThreatLens will generate a weekly-style summary here once saved results build up.")}</p>
           <div class="dataset-name-list">
             ${buildThreatLensPills(summary.top_categories)}
           </div>
@@ -637,9 +649,9 @@ function bindThreatLensControls() {
 function buildThreatLensMetric(label, value, copy) {
   return `
     <article class="batch-summary-card threatlens-metric-card">
-      <p class="fact-label">${label}</p>
-      <p class="batch-summary-value">${value}</p>
-      <p class="factor-impact">${copy}</p>
+      <p class="fact-label">${esc(label)}</p>
+      <p class="batch-summary-value">${esc(value)}</p>
+      <p class="factor-impact">${esc(copy)}</p>
     </article>
   `;
 }
@@ -648,8 +660,8 @@ function buildEmptyStateCard(kicker, title, copy, compact = false) {
   return `
     <article class="empty-state-card${compact ? " compact-empty-state" : ""}">
       <p class="section-kicker">${kicker}</p>
-      ${title ? `<h3 class="empty-state-title">${title}</h3>` : ""}
-      <p class="empty-state-copy">${copy}</p>
+      ${title ? `<h3 class="empty-state-title">${esc(title)}</h3>` : ""}
+      <p class="empty-state-copy">${esc(copy)}</p>
     </article>
   `;
 }
@@ -667,7 +679,7 @@ function buildThreatLensShareList(items) {
           (item) => `
             <div class="candidate-model-row threatlens-share-row">
               <div class="threatlens-trend-row-head">
-                <p class="factor-title">${item.label}</p>
+                <p class="factor-title">${esc(item.label)}</p>
                 <p class="threatlens-inline-meta">${item.count} · ${item.pct}%</p>
               </div>
               <div class="threatlens-bar-track">
@@ -694,14 +706,14 @@ function buildThreatLensSpotlights(items) {
           (item) => `
             <article class="batch-summary-card threatlens-spotlight-card">
               <p class="section-kicker">Spotlight</p>
-              <p class="factor-title">${item.headline}</p>
+              <p class="factor-title">${esc(item.headline)}</p>
               <p class="batch-insight-value">${item.size} related link${item.size === 1 ? "" : "s"}</p>
-              <p class="factor-impact">${item.grouping_reason}</p>
+              <p class="factor-impact">${esc(item.grouping_reason)}</p>
               <div class="dataset-name-list threatlens-chip-list">
                 <span class="meta-pill">${sentenceCase(item.classification)}</span>
-                <span class="meta-pill">${item.top_signal}</span>
+                <span class="meta-pill">${esc(item.top_signal)}</span>
               </div>
-              <p class="example-url">${item.example_url || ""}</p>
+              <p class="example-url">${esc(item.example_url || "")}</p>
             </article>
           `
         )
@@ -725,10 +737,10 @@ function buildThreatLensGroups(groups) {
               <div>
                 <p class="factor-title">${group.size} related link${group.size === 1 ? "" : "s"} · ${sentenceCase(group.classification)}</p>
                 <div class="dataset-name-list threatlens-chip-list">
-                  <span class="meta-pill">${group.category || "General phishing"}</span>
-                  <span class="meta-pill">${group.theme || "General phishing"}</span>
+                  <span class="meta-pill">${esc(group.category || "General phishing")}</span>
+                  <span class="meta-pill">${esc(group.theme || "General phishing")}</span>
                 </div>
-                <p class="factor-impact">${group.grouping_reason}</p>
+                <p class="factor-impact">${esc(group.grouping_reason)}</p>
                 <p class="threatlens-inline-meta">
                   First seen ${formatShortDate(group.first_seen)} · Latest seen ${formatShortDate(group.latest_seen)}
                 </p>
@@ -754,7 +766,7 @@ function buildThreatLensThemeGroups(items) {
           (item) => `
             <div class="candidate-model-row threatlens-theme-row">
               <div class="threatlens-trend-row-head">
-                <p class="factor-title">${item.label}</p>
+                <p class="factor-title">${esc(item.label)}</p>
                 <p class="threatlens-inline-meta">${item.count} total</p>
               </div>
               <div class="threatlens-bar-track">
@@ -819,7 +831,7 @@ function buildThreatLensCountList(items, emptyCopy) {
             <div class="factor-row">
               <span class="factor-icon factor-warn">i</span>
               <div class="factor-copy">
-                <p class="factor-title">${item.label}</p>
+                <p class="factor-title">${esc(item.label)}</p>
                 <p class="factor-impact">${item.count} saved link${item.count === 1 ? "" : "s"}</p>
               </div>
             </div>
@@ -844,7 +856,7 @@ function buildThreatLensInsightList(items, emptyCopy) {
             <div class="factor-row">
               <span class="factor-icon factor-bad">!</span>
               <div class="factor-copy">
-                <p class="factor-title">${item.label}</p>
+                <p class="factor-title">${esc(item.label)}</p>
                 <div class="threatlens-inline-bar">
                   <div class="threatlens-inline-bar-fill" style="width: ${Math.max(12, Math.min(item.count * 12, 100))}%"></div>
                 </div>
@@ -872,7 +884,7 @@ function buildThreatLensPills(items) {
   }
 
   return rows
-    .map((item) => `<span class="meta-pill">${item.label}</span>`)
+    .map((item) => `<span class="meta-pill">${esc(item.label)}</span>`)
     .join("");
 }
 
@@ -954,15 +966,15 @@ function buildRiskRows(scoreBreakdown) {
           <span class="factor-icon ${toneClass}">!</span>
           <div class="factor-copy">
             <div class="factor-title-row">
-              <p class="factor-title">${item.title || item.reason}</p>
+              <p class="factor-title">${esc(item.title || item.reason)}</p>
               <span class="tooltip-wrap" tabindex="0">
                 <span class="tooltip-trigger" aria-label="Why this matters">?</span>
                 <span class="tooltip-bubble">
-                  ${item.impact || item.reason}
+                  ${esc(item.impact || item.reason)}
                 </span>
               </span>
             </div>
-            <p class="factor-impact">${item.reason}</p>
+            <p class="factor-impact">${esc(item.reason)}</p>
           </div>
           <span class="factor-points">+${item.points}</span>
         </div>
@@ -974,7 +986,7 @@ function buildRiskRows(scoreBreakdown) {
 function buildMlSummary(mlAnalysis, ruleClassification, ruleRiskScore) {
   if (mlAnalysis.status !== "available") {
     return `
-      <p class="factor-impact">${mlAnalysis.notes || "The AI explanation is unavailable right now."}</p>
+      <p class="factor-impact">${esc(mlAnalysis.notes || "The AI explanation is unavailable right now.")}</p>
     `;
   }
 
@@ -993,7 +1005,7 @@ function buildMlSummary(mlAnalysis, ruleClassification, ruleRiskScore) {
     <div class="ml-comparison-grid">
       <div class="fact-item">
         <p class="fact-label">AI check</p>
-        <p class="fact-value">${mlAnalysis.model_name || "Unknown"}</p>
+        <p class="fact-value">${esc(mlAnalysis.model_name || "Unknown")}</p>
       </div>
       <div class="fact-item">
         <p class="fact-label">Reasoning style</p>
@@ -1028,7 +1040,7 @@ function buildMlSummary(mlAnalysis, ruleClassification, ruleRiskScore) {
         Explanation: ${sentenceCase(mlAnalysis.shap_status || "unavailable")}
       </span>
     </div>
-    <p class="factor-impact">${mlAnalysis.notes || ""}</p>
+    <p class="factor-impact">${esc(mlAnalysis.notes || "")}</p>
     <div class="ml-signal-sections">
       ${buildSignalSection("Why the AI was concerned", raisesRisk, "These pushed the AI toward a higher-risk verdict.")}
       ${buildSignalSection("Why the AI was less concerned", lowersRisk, "These gave the AI reasons to be less concerned.")}
@@ -1045,7 +1057,7 @@ function buildMlSummary(mlAnalysis, ruleClassification, ruleRiskScore) {
 function buildCompactMlSummary(mlAnalysis, ruleClassification, ruleRiskScore) {
   if (mlAnalysis.status !== "available") {
     return `
-      <p class="factor-impact">${mlAnalysis.notes || "The AI check is unavailable right now."}</p>
+      <p class="factor-impact">${esc(mlAnalysis.notes || "The AI check is unavailable right now.")}</p>
     `;
   }
 
@@ -1087,12 +1099,12 @@ function buildCompactMlSummary(mlAnalysis, ruleClassification, ruleRiskScore) {
       leadingSignal
         ? `
           <div class="compact-ml-note">
-            <p class="factor-title">Biggest AI signal: ${leadingSignal.label}</p>
-            <p class="factor-impact">${leadingSignal.description}</p>
+            <p class="factor-title">Biggest AI signal: ${esc(leadingSignal.label)}</p>
+            <p class="factor-impact">${esc(leadingSignal.description)}</p>
             ${buildSignalBar(leadingSignal, { compact: true })}
           </div>
         `
-        : `<p class="factor-impact">${mlAnalysis.notes || "No standout model signals were returned."}</p>`
+        : `<p class="factor-impact">${esc(mlAnalysis.notes || "No standout model signals were returned.")}</p>`
     }
   `;
 }
@@ -1123,7 +1135,7 @@ function buildModelReportPanel(report) {
       <div class="ml-comparison-grid">
         <div class="fact-item">
           <p class="fact-label">AI check</p>
-          <p class="fact-value">${report.model_name || "Unknown"}</p>
+          <p class="fact-value">${esc(report.model_name || "Unknown")}</p>
         </div>
         <div class="fact-item">
           <p class="fact-label">Reasoning</p>
@@ -1189,9 +1201,9 @@ function buildModelReportPanel(report) {
 function buildModelHealthCard(label, value, copy) {
   return `
     <article class="batch-summary-card model-health-card">
-      <p class="fact-label">${label}</p>
-      <p class="batch-summary-value">${value}</p>
-      <p class="factor-impact">${copy}</p>
+      <p class="fact-label">${esc(label)}</p>
+      <p class="batch-summary-value">${esc(value)}</p>
+      <p class="factor-impact">${esc(copy)}</p>
     </article>
   `;
 }
@@ -1335,8 +1347,8 @@ function buildRedirectRows(redirectAnalysis) {
 function buildFactItem([label, value]) {
   return `
     <div class="fact-item">
-      <p class="fact-label">${label}</p>
-      <p class="fact-value">${value}</p>
+      <p class="fact-label">${esc(label)}</p>
+      <p class="fact-value">${esc(value)}</p>
     </div>
   `;
 }
@@ -1389,8 +1401,8 @@ function buildFeatureVectorRows(featureVector) {
     .map(
       ([name, value]) => `
         <p class="advanced-detail-row">
-          <span>${humanizeFeatureName(name)}</span>
-          <span>${value}</span>
+          <span>${esc(humanizeFeatureName(name))}</span>
+          <span>${esc(value)}</span>
         </p>
       `
     )
@@ -1423,8 +1435,8 @@ function buildBatchRuleSignals(scoreBreakdown) {
         <div class="batch-signal-item">
           <span class="risk-pill ${item.points >= 12 ? "status-phishing" : "status-suspicious"}">+${item.points}</span>
           <div>
-            <p class="factor-title">${item.title || item.reason}</p>
-            <p class="factor-impact">${item.impact || item.reason}</p>
+            <p class="factor-title">${esc(item.title || item.reason)}</p>
+            <p class="factor-impact">${esc(item.impact || item.reason)}</p>
           </div>
         </div>
       `
@@ -1458,8 +1470,8 @@ function buildBatchModelSignals(mlAnalysis) {
             ${signal.direction === "raises risk" ? "Raised" : "Lowered"}
           </span>
           <div>
-            <p class="factor-title">${signal.label}</p>
-            <p class="factor-impact">${signal.description}</p>
+            <p class="factor-title">${esc(signal.label)}</p>
+            <p class="factor-impact">${esc(signal.description)}</p>
             ${buildSignalBar(signal)}
           </div>
         </div>
@@ -1472,7 +1484,7 @@ function buildSignalSection(title, signals, emptyCopy) {
   if (!signals.length) {
     return `
       <div class="ml-signal-card">
-        <p class="section-kicker">${title}</p>
+        <p class="section-kicker">${esc(title)}</p>
         <p class="factor-impact">${emptyCopy}</p>
       </div>
     `;
@@ -1480,7 +1492,7 @@ function buildSignalSection(title, signals, emptyCopy) {
 
   return `
     <div class="ml-signal-card">
-      <p class="section-kicker">${title}</p>
+      <p class="section-kicker">${esc(title)}</p>
       <div class="factor-list">
         ${signals
           .map(
@@ -1491,10 +1503,10 @@ function buildSignalSection(title, signals, emptyCopy) {
                 </span>
                 <div class="factor-copy">
                   <div class="factor-title-row">
-                    <p class="factor-title">${signal.label}</p>
+                    <p class="factor-title">${esc(signal.label)}</p>
                     <span class="tooltip-wrap" tabindex="0">
                       <span class="tooltip-trigger" aria-label="Why this matters">?</span>
-                      <span class="tooltip-bubble">${signal.description}</span>
+                      <span class="tooltip-bubble">${esc(signal.description)}</span>
                     </span>
                   </div>
                   <div class="signal-label-row">
@@ -1524,8 +1536,8 @@ function buildGlobalFeatureRows(features) {
         <div class="factor-row">
           <span class="factor-icon factor-warn">i</span>
           <div class="factor-copy">
-            <p class="factor-title">${item.label}</p>
-            <p class="factor-impact">${item.description}</p>
+            <p class="factor-title">${esc(item.label)}</p>
+            <p class="factor-impact">${esc(item.description)}</p>
             ${buildImportanceBar(item)}
           </div>
         </div>
@@ -1545,7 +1557,7 @@ function buildCandidateModelRows(models) {
       (item) => `
         <div class="candidate-model-row">
           <div>
-            <p class="factor-title">${item.model_name}</p>
+            <p class="factor-title">${esc(item.model_name)}</p>
             <p class="factor-impact">F1 ${formatMetric(item.f1_score)} · Precision ${formatMetric(item.precision)} · Recall ${formatMetric(item.recall)}</p>
           </div>
         </div>
@@ -1565,7 +1577,7 @@ function buildDatasetNames(datasetNames) {
       ${items
         .map(
           (name) => `
-            <span class="meta-pill">${name}</span>
+            <span class="meta-pill">${esc(name)}</span>
           `
         )
         .join("")}
@@ -1588,7 +1600,7 @@ function buildBenchmarkHistory(history) {
             (item) => `
               <div class="candidate-model-row">
                 <div>
-                  <p class="factor-title">${item.model_name || "Unknown model"} · ${item.model_version || "Unknown version"}</p>
+                  <p class="factor-title">${esc(item.model_name || "Unknown model")} · ${esc(item.model_version || "Unknown version")}</p>
                   <p class="factor-impact">
                     ${formatTimestamp(item.trained_at)} · F1 ${formatMetric(item.evaluation?.f1_score)} · ROC AUC ${formatMetric(item.evaluation?.roc_auc)}
                   </p>
@@ -1615,8 +1627,8 @@ function buildAgreementPanel(mlAnalysis, ruleClassification, ruleRiskScore) {
     <div class="agreement-card ${toneClass}">
       <div>
         <p class="fact-label">Agreement check</p>
-        <p class="agreement-title">${title}</p>
-        <p class="factor-impact">${copy}</p>
+        <p class="agreement-title">${esc(title)}</p>
+        <p class="factor-impact">${esc(copy)}</p>
       </div>
       <div class="agreement-metrics">
         <span class="meta-pill">Main score ${ruleRiskScore}/100</span>
@@ -1804,8 +1816,8 @@ function buildBatchSummaryCards(summary) {
     .map(
       ([label, value]) => `
         <div class="batch-summary-card">
-          <p class="fact-label">${label}</p>
-          <p class="batch-summary-value">${value}</p>
+          <p class="fact-label">${esc(label)}</p>
+          <p class="batch-summary-value">${esc(value)}</p>
         </div>
       `
     )
@@ -1836,8 +1848,8 @@ function buildBatchInsights(results) {
     .map(
       ([label, value, detail]) => `
         <div class="batch-insight-card">
-          <p class="fact-label">${label}</p>
-          <p class="batch-insight-value">${value}</p>
+          <p class="fact-label">${esc(label)}</p>
+          <p class="batch-insight-value">${esc(value)}</p>
           <p class="factor-impact">${detail}</p>
         </div>
       `

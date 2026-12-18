@@ -1,11 +1,14 @@
 import csv
+from http import HTTPStatus
 from io import StringIO
 import json
 from ipaddress import ip_address
+import os
 import socket
 from pathlib import Path
+from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, urlparse
-from wsgiref.simple_server import make_server
+from wsgiref.simple_server import WSGIServer, make_server
 
 from nexus_sentinel.live_checks import run_live_checks
 from nexus_sentinel.ml import get_model_report
@@ -16,6 +19,30 @@ ASSET_DIR = Path(__file__).parent / "webapp"
 DEFAULT_STORAGE_PATH = Path("data") / "analysis_history.json"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 9010
+MAX_REQUEST_BYTES = 10 * 1024 * 1024
+SECURITY_HEADERS = [
+    (
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; connect-src 'self'; object-src 'none'; "
+        "base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    ),
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "no-referrer"),
+    ("Cache-Control", "no-store"),
+]
+
+
+class _ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
+    daemon_threads = True
+
+
+def _allowed_hosts() -> set[str]:
+    configured = os.environ.get("NEXUS_SENTINEL_ALLOWED_HOSTS", "")
+    hosts = {"127.0.0.1", "localhost", "::1", "[::1]"}
+    hosts.update(part.strip().lower() for part in configured.split(",") if part.strip())
+    return hosts
 
 
 class DashboardApp:
@@ -39,6 +66,11 @@ class DashboardApp:
                 405,
                 {"error": "Only GET and POST requests are supported right now."},
             )
+
+        rejection = _reject_unsafe_request(environ, method)
+        if rejection is not None:
+            status_code, message = rejection
+            return self._json_response(start_response, status_code, {"error": message})
 
         if path == "/":
             return self._file_response(start_response, "index.html", "text/html")
@@ -171,7 +203,10 @@ class DashboardApp:
         self, start_response, filename: str, content_type: str
     ) -> list[bytes]:
         body = (ASSET_DIR / filename).read_bytes()
-        start_response("200 OK", [("Content-Type", content_type)])
+        start_response(
+            "200 OK",
+            [("Content-Type", f"{content_type}; charset=utf-8"), *SECURITY_HEADERS],
+        )
         return [body]
 
     def _json_response(
@@ -192,13 +227,8 @@ class DashboardApp:
         filename: str | None,
     ) -> list[bytes]:
         body = json.dumps(payload).encode("utf-8")
-        status_text = {
-            200: "200 OK",
-            400: "400 Bad Request",
-            404: "404 Not Found",
-            405: "405 Method Not Allowed",
-        }[status_code]
-        headers = [("Content-Type", "application/json")]
+        status_text = f"{status_code} {HTTPStatus(status_code).phrase}"
+        headers = [("Content-Type", "application/json"), *SECURITY_HEADERS]
         if filename:
             headers.append(
                 ("Content-Disposition", f'attachment; filename="{filename}"')
@@ -213,7 +243,9 @@ class DashboardApp:
         except (TypeError, ValueError):
             content_length = 0
 
-        body = environ["wsgi.input"].read(content_length or None)
+        if content_length > MAX_REQUEST_BYTES:
+            raise ValueError("Request body is too large (limit is 10 MB).")
+        body = environ["wsgi.input"].read(min(content_length, MAX_REQUEST_BYTES) or 0)
         if not body:
             raise ValueError("Request body is required.")
 
@@ -230,9 +262,32 @@ class DashboardApp:
 def main() -> None:
     app = DashboardApp(storage_path=DEFAULT_STORAGE_PATH, live_fetcher=run_live_checks)
     host, port = _pick_available_address(DEFAULT_HOST, DEFAULT_PORT)
-    with make_server(host, port, app) as server:
+    with make_server(host, port, app, server_class=_ThreadingWSGIServer) as server:
         print(f"Nexus Sentinel dashboard running on http://{host}:{port}")
         server.serve_forever()
+
+
+def _reject_unsafe_request(environ: dict, method: str) -> tuple[int, str] | None:
+    # DNS-rebinding defence: a malicious site that points its own hostname at
+    # 127.0.0.1 would arrive with its hostname in the Host header.
+    host_header = str(environ.get("HTTP_HOST") or environ.get("SERVER_NAME") or "")
+    hostname = host_header.rsplit(":", 1)[0] if not host_header.startswith("[") else host_header.split("]")[0] + "]"
+    if hostname.lower() not in _allowed_hosts():
+        return 403, "This host name is not allowed. Set NEXUS_SENTINEL_ALLOWED_HOSTS to permit it."
+
+    if method == "POST":
+        # Browsers cannot send cross-site application/json without a CORS
+        # preflight (which this server never approves), so this blocks CSRF.
+        content_type = str(environ.get("CONTENT_TYPE") or "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            return 415, "POST requests must use Content-Type: application/json."
+        try:
+            declared = int(environ.get("CONTENT_LENGTH") or 0)
+        except ValueError:
+            declared = 0
+        if declared > MAX_REQUEST_BYTES:
+            return 413, "Request body is too large (limit is 10 MB)."
+    return None
 
 
 def _pick_available_address(host: str, starting_port: int) -> tuple[str, int]:
@@ -277,8 +332,8 @@ def _extract_urls_from_csv_text(csv_text: str) -> list[str]:
             normalized = _normalize_submitted_url(cell)
             if normalized:
                 urls.append(normalized)
-                if len(urls) > 100:
-                    raise ValueError("Upload up to 100 URLs at a time.")
+                if len(urls) > 100000:
+                    raise ValueError("Upload up to 100,000 URLs at a time.")
 
     if not urls:
         raise ValueError("No valid URLs were found in the CSV file.")
