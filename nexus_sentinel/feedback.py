@@ -161,6 +161,6 @@ class FeedbackStore:
     def export_rows(self) -> Iterator[tuple[str, int]]:
         """Latest active URL-scope label per URL as (url, 1 = phishing)."""
         for row in self._store.iterate(
-            "SELECT url, label FROM feedback WHERE active = 1 AND scope = 'url' ORDER BY id", ()
+            "SELECT url, label FROM feedback WHERE active = 1 AND scope = 'url' ORDER BY id LIMIT ? OFFSET ?", ()
         ):
             yield row["url"], 1 if row["label"] == "phishing" else 0

@@ -474,6 +474,7 @@ function renderResult(data) {
     </div>
 
     ${buildRiskEngineSection(data.risk_engine)}
+    ${typeof buildAnalystSection === "function" ? buildAnalystSection(data) : ""}
 
     <div class="result-grid result-grid-secondary">
       <section class="result-card">
@@ -1576,6 +1577,7 @@ function buildRiskEngineSection(engine) {
           <span class="meta-pill">Suspicious from ${esc(Math.round(Number(thresholds.suspicious) * 1000) / 10)}% · phishing from ${esc(Math.round(Number(thresholds.phishing) * 1000) / 10)}%</span>
         </div>
       </div>
+      ${engine.analyst ? `<p class="engine-floor engine-analyst">Analyst verdict: <strong>${esc(engine.analyst.label)}</strong>${engine.analyst.note ? ` · ${esc(engine.analyst.note)}` : ""}. The automatic result was ${esc(engine.automatic?.classification || "unknown")} (${esc(engine.automatic?.risk_score ?? "?")}%).</p>` : ""}
       <div class="engine-rows">${rows}</div>
       ${floors.map((floor) => `<p class="engine-floor">Raised to at least ${esc(floor.minimum)}: ${esc(floor.reason)}</p>`).join("")}
       <p class="content-note">${esc(engine.notes || "")}</p>
